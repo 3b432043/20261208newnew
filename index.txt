@@ -1,0 +1,2501 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>台中 3D 城市微縮地圖 | Taichung 3D City Explorer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; background-color: #161c24;
+            font-family: 'Noto Sans TC', 'Inter', sans-serif;
+        }
+        #canvas-container { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+        canvas { display: block; width: 100%; height: 100%; outline: none; }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+        }
+        .hud-layer { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+        .interactive { pointer-events: auto; }
+        .btn-active {
+            background: linear-gradient(135deg, #f59e0b, #ea580c) !important;
+            color: #0f172a !important; font-weight: 800;
+            border-color: rgba(255, 255, 255, 0.45) !important;
+        }
+        @keyframes pulsePrompt {
+            0%, 100% { transform: translate(-50%, 0) scale(1); }
+            50% { transform: translate(-50%, -4px) scale(1.03); }
+        }
+        .prompt-float { animation: pulsePrompt 1.6s ease-in-out infinite; }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+
+    <!-- HUD Layer -->
+    <div class="hud-layer flex flex-col justify-between p-2.5 sm:p-4">
+        <!-- Top Row -->
+        <div class="flex flex-wrap items-start justify-between gap-2">
+            <!-- Top-Left: District, Wallet & Stats -->
+            <div class="glass-panel interactive rounded-2xl p-3 text-slate-100 max-w-xs sm:max-w-sm">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-400/20 text-amber-300 border border-amber-400/30">
+                        🇹🇼 台中 3D 城市微縮地圖
+                    </span>
+                    <span id="weather-badge" class="text-[11px] text-slate-300 font-semibold">☀️ 晴朗白天</span>
+                </div>
+                <h1 id="district-name" class="text-base sm:text-lg font-black tracking-tight mt-1 text-white">
+                    草悟道綠園道 (Calligraphy Greenway)
+                </h1>
+                <p id="district-desc" class="text-[11px] text-slate-300 mt-0.5 leading-snug line-clamp-2">
+                    台中綠意生活軸線，沿線集結文創市集、咖啡館與街頭藝人。
+                </p>
+
+                <!-- Wallet, Smash Counter & Speed Buff -->
+                <div class="mt-2 pt-2 border-t border-white/10 flex flex-wrap items-center gap-1.5 text-xs">
+                    <div class="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/30 text-amber-300 font-black">
+                        💰 NT$ <span id="wallet-balance">500</span>
+                    </div>
+                    <div class="px-2.5 py-1 rounded-xl bg-rose-500/20 border border-rose-400/30 text-rose-200 font-bold">
+                        💥 撞飛 <span id="smash-count">0</span>
+                    </div>
+                    <div id="buff-badge" class="hidden px-2 py-1 rounded-xl bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-bold text-[11px]">
+                        ⚡ 美食加速中 <span id="buff-timer">0</span>s
+                    </div>
+                </div>
+            </div>
+
+            <!-- Top-Right: Camera Modes, Time & Rock Stage Toggle -->
+            <div class="flex flex-col items-end gap-1.5">
+                <div class="glass-panel interactive rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-[11px] font-bold text-slate-200">
+                    <button id="cam-third" onclick="switchCameraMode('third')" class="btn-active px-2.5 py-1.5 rounded-xl border border-transparent transition">🎥 第三人稱</button>
+                    <button id="cam-top" onclick="switchCameraMode('top')" class="px-2.5 py-1.5 rounded-xl border border-transparent hover:bg-white/10 transition">🗺️ 俯瞰視角</button>
+                    <button id="cam-first" onclick="switchCameraMode('first')" class="px-2.5 py-1.5 rounded-xl border border-transparent hover:bg-white/10 transition">👁️ 第一人稱</button>
+                </div>
+
+                <div class="glass-panel interactive rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-[11px] font-bold text-slate-200">
+                    <button id="time-day" onclick="setTimeOfDay('day')" class="btn-active px-2 py-1 rounded-xl transition">☀️ 白天</button>
+                    <button id="time-sunset" onclick="setTimeOfDay('sunset')" class="px-2 py-1 rounded-xl hover:bg-white/10 transition">🌅 黃昏</button>
+                    <button id="time-night" onclick="setTimeOfDay('night')" class="px-2 py-1 rounded-xl hover:bg-white/10 transition">🌙 夜晚</button>
+                    <button id="rock-btn" onclick="toggleRockMusic()" class="px-2.5 py-1 rounded-xl bg-rose-600/40 hover:bg-rose-500 text-rose-100 border border-rose-400/30 transition">
+                        🎸 搖滾開唱
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Center Interaction Prompt -->
+        <div id="interact-prompt" class="hidden fixed bottom-36 left-1/2 prompt-float z-20 interactive">
+            <button onclick="triggerInteraction()" class="glass-panel px-4 py-2.5 rounded-2xl border-2 border-amber-400 text-amber-200 font-black text-xs sm:text-sm shadow-2xl flex items-center gap-2 hover:bg-amber-500 hover:text-slate-950 transition">
+                <span class="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black text-xs">E</span>
+                <span id="interact-label">互動</span>
+            </button>
+        </div>
+
+        <!-- Bottom Row: Vehicle Bar, Quick Teleport Grid & Minimap -->
+        <div class="flex items-end justify-between gap-2">
+            <!-- Bottom-Left: Controls & Collapsible Teleport Panel -->
+            <div class="flex flex-col gap-1.5 max-w-[calc(100vw-155px)] sm:max-w-lg">
+                <!-- Vehicle Summon Bar -->
+                <div class="glass-panel interactive rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-[11px] font-bold text-slate-200">
+                    <button id="veh-walk" onclick="summonVehicle('walk')" class="btn-active px-2 py-1 rounded-xl transition">🚶 步行</button>
+                    <button id="veh-car" onclick="summonVehicle('car')" class="px-2 py-1 rounded-xl hover:bg-white/10 transition">🚗 房車 [1]</button>
+                    <button id="veh-scooter" onclick="summonVehicle('scooter')" class="px-2 py-1 rounded-xl hover:bg-white/10 transition">🛵 機車 [2]</button>
+                    <button id="veh-supercar" onclick="summonVehicle('supercar')" class="px-2 py-1 rounded-xl hover:bg-white/10 transition">🏎️ 超跑 [3]</button>
+                    <button id="toggle-tp-btn" onclick="toggleTeleportPanel()" class="ml-auto px-2 py-1 rounded-xl bg-sky-500/25 hover:bg-sky-500/40 text-sky-200 border border-sky-400/30 transition">
+                        📍 收合傳送 ▾
+                    </button>
+                </div>
+
+                <!-- Quick Teleport Grid (No 7-11 button; clean responsive grid) -->
+                <div id="teleport-panel" class="glass-panel interactive rounded-2xl p-2 text-[11px] font-bold text-slate-200">
+                    <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                        <button onclick="teleportTo(0, 0)" class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-amber-500 hover:text-slate-950 transition truncate">🌿 草悟道市集</button>
+                        <button onclick="teleportTo(-90, 0)" class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-amber-500 hover:text-slate-950 transition truncate">🎭 國家歌劇院</button>
+                        <button onclick="teleportTo(90, 82)" class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-amber-500 hover:text-slate-950 transition truncate">🏯 台中公園(湖)</button>
+                        <button onclick="teleportTo(-165, 165)" class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-amber-500 hover:text-slate-950 transition truncate">⛪ 路思義教堂</button>
+                        <button onclick="teleportTo(-165, -155)" class="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-amber-500 hover:text-slate-950 transition truncate">🌬️ 高美濕地</button>
+                        <button onclick="teleportTo(-90, 88)" class="px-2 py-1.5 rounded-xl bg-rose-500/30 hover:bg-rose-500 text-rose-100 transition truncate">🎸 搖滾台中舞台</button>
+                        <button onclick="teleportTo(-20, -162)" class="px-2 py-1.5 rounded-xl bg-pink-500/30 hover:bg-pink-500 text-pink-100 transition truncate">🏮 逢甲夜市小吃</button>
+                        <button onclick="teleportTo(165, 165)" class="px-2 py-1.5 rounded-xl bg-emerald-500/30 hover:bg-emerald-500 text-emerald-100 transition truncate">💼 打工賺錢中心</button>
+                    </div>
+                    <div class="mt-1.5 pt-1 border-t border-white/10 text-[10px] text-slate-400 flex flex-wrap justify-between gap-2">
+                        <span>WASD 移動 / Shift 衝刺撞飛</span>
+                        <span>滑鼠拖曳轉視角 / V 切換視角 / E 互動</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bottom-Right: Minimap Radar -->
+            <div class="glass-panel interactive rounded-2xl p-1.5 flex flex-col items-center shrink-0">
+                <canvas id="minimap" width="124" height="124" class="rounded-xl bg-slate-900/90 border border-white/10" style="width:124px;height:124px;"></canvas>
+                <span class="text-[10px] font-bold text-slate-300 mt-1">台中城市雷達</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Activity Modal (Night Market, 7-11/FamilyMart/Hi-Life, Mini-Games, Job Hub) -->
+    <div id="activity-modal" class="hidden fixed inset-0 z-30 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3">
+        <div class="glass-panel rounded-3xl max-w-lg w-full p-5 text-slate-100 border border-white/20 shadow-2xl">
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <div id="modal-icon" class="w-12 h-12 rounded-2xl bg-amber-400/20 border border-amber-400/30 flex items-center justify-center text-2xl">🏮</div>
+                    <div>
+                        <h2 id="modal-title" class="text-lg font-black text-white">台中互動體驗</h2>
+                        <p id="modal-subtitle" class="text-xs text-slate-300 mt-0.5">選擇想體驗的攤位或小遊戲！</p>
+                    </div>
+                </div>
+                <button onclick="closeActivityModal()" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-rose-500 text-white font-black transition">✕</button>
+            </div>
+
+            <!-- Activity Switcher Tabs -->
+            <div class="mt-3 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                <button onclick="openActivityTab('food')" id="tab-food" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-slate-200">🧋 街邊小吃</button>
+                <button onclick="openActivityTab('cvs')" id="tab-cvs" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-slate-200">🏪 台灣超商</button>
+                <button onclick="openActivityTab('goldfish')" id="tab-goldfish" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-slate-200">🐠 撈金魚</button>
+                <button onclick="openActivityTab('bingo')" id="tab-bingo" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-slate-200">🎲 九宮格連線</button>
+                <button onclick="openActivityTab('balloon')" id="tab-balloon" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-slate-200">🎯 射氣球</button>
+                <button onclick="openActivityTab('basketball')" id="tab-basketball" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-slate-200">🏀 投籃機</button>
+                <button onclick="openActivityTab('job')" id="tab-job" class="px-2.5 py-1.5 rounded-xl bg-white/10 text-slate-200">💼 打工賺錢</button>
+            </div>
+
+            <!-- Dynamic Content -->
+            <div id="modal-body" class="mt-4"></div>
+
+            <!-- Toast / Feedback inside Modal -->
+            <div id="modal-feedback" class="mt-3 text-center text-xs font-bold text-amber-300 min-h-[18px]"></div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. GLOBAL STATE & CONFIGURATION
+        // ==========================================
+        let scene, camera, renderer, clock;
+        let sunLight, hemiLight, ambientLight;
+        let timeMode = 'day';
+        let cameraMode = 'third';
+        let isDraggingCamera = false;
+        let prevMouse = { x: 0, y: 0 };
+        let camYaw = 0;
+        let camPitch = 0.42;
+        let camZoom = 22;
+        let cameraShake = 0;
+
+        let walletBalance = 500;
+        let smashTotal = 0;
+        let speedBuffRemaining = 0;
+        let activeZone = null;
+        let currentCvsBrand = '7-ELEVEN 便利商店';
+
+        const keysPressed = {};
+        const solidColliders = [];
+        const interactiveZones = [];
+        const cvsLocations = [];
+        const trafficSignals = [];
+        const streetLamps = [];
+        const windowMaterials = [];
+        const carHeadlightMaterials = [];
+        const npcCars = [];
+        const npcPedestrians = [];
+        const aquaticCreatures = [];
+        const smashParticles = [];
+        const rockWoofers = [];
+        const rockLasers = [];
+        let gaomeiWaterMat = null;
+        let lakeWaterMat = null;
+
+        const playerState = {
+            pos: new THREE.Vector3(0, 0, 8),
+            yaw: Math.PI,
+            speed: 0,
+            vehicle: 'walk',
+            walkCycle: 0
+        };
+        let playerGroup, playerHeadMesh, playerLeftLeg, playerRightLeg, playerLeftArm, playerRightArm;
+        let vehicleGroup, vehicleWheels = [];
+
+        // Taichung Districts Info
+        const districts = [
+            { name: '逢甲夜市小吃街 (Fengjia Night Market)', x: -20, z: -162, radius: 28, desc: '台中人氣美食與遊戲攤位聚集地！靠近攤位按 E 買小吃、撈金魚、射氣球。' },
+            { name: '高美濕地生態保護區 (Gaomei Wetlands)', x: -165, z: -165, radius: 34, desc: '夕陽風車與木棧道濕地，潮間帶魚群、海龜與招潮蟹悠游其中！' },
+            { name: '台中國家歌劇院 (National Taichung Theater)', x: -90, z: 0, radius: 32, desc: '伊東豊雄設計的白色曲牆建築奇蹟，結合大面積弧形玻璃與噴水池廣場。' },
+            { name: '文心森林公園・搖滾台中舞台 (Rock in Taichung)', x: -90, z: 90, radius: 32, desc: '圓滿戶外劇場搖滾開唱現場！巨型重低音喇叭與雷射燈光震撼全場。' },
+            { name: '台中公園・日月湖 (Taichung Park)', x: 90, z: 90, radius: 32, desc: '百年湖心亭古蹟與日月湖，湖中有錦鯉、斑龜與小鴨悠閒划水。' },
+            { name: '東海大學・路思義教堂 (Luce Memorial Chapel)', x: -165, z: 165, radius: 32, desc: '貝聿銘與陳其寬設計的雙曲面薄殼經典教堂。' },
+            { name: '台中打工賺錢中心 (Taichung Job Hub)', x: 165, z: 165, radius: 28, desc: '手搖飲搖茶打工與台中外送接單中心，賺取零用錢！' },
+            { name: '草悟道綠園道與創意市集 (Calligraphy Greenway)', x: 0, z: 0, radius: 45, desc: '貫穿台中核心的綠色生活廊道，週末文創市集帳篷與街頭藝人熱鬧非凡。' }
+        ];
+
+        // ==========================================
+        // 2. INITIALIZATION & PROCEDURAL TEXTURES
+        // ==========================================
+        function createMutedGrassTexture() {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 256;
+            const ctx = c.getContext('2d');
+            // Muted, natural low-brightness olive-grass tone (not neon bright)
+            ctx.fillStyle = '#384c2b';
+            ctx.fillRect(0, 0, 256, 256);
+            for (let i = 0; i < 3600; i++) {
+                const x = Math.random() * 256;
+                const y = Math.random() * 256;
+                const shade = Math.random();
+                ctx.fillStyle = shade < 0.35 ? '#2f4024' : (shade < 0.75 ? '#415732' : '#4a5d38');
+                ctx.fillRect(x, y, 2, 3);
+            }
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(36, 36);
+            return tex;
+        }
+
+        function createMattePavingTexture() {
+            const c = document.createElement('canvas');
+            c.width = 128; c.height = 128;
+            const ctx = c.getContext('2d');
+            // Low-glare warm matte stone grey (never blinding white)
+            ctx.fillStyle = '#69707a';
+            ctx.fillRect(0, 0, 128, 128);
+            ctx.strokeStyle = '#565d66';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(1, 1, 62, 62);
+            ctx.strokeRect(65, 1, 62, 62);
+            ctx.strokeRect(1, 65, 62, 62);
+            ctx.strokeRect(65, 65, 62, 62);
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(16, 16);
+            return tex;
+        }
+
+        function registerCollider(x, z, width, depth) {
+            solidColliders.push({
+                minX: x - width * 0.5,
+                maxX: x + width * 0.5,
+                minZ: z - depth * 0.5,
+                maxZ: z + depth * 0.5
+            });
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x9ec5e5);
+            scene.fog = new THREE.FogExp2(0x9ec5e5, 0.0021);
+
+            camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.4, 900);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 0.88;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            clock = new THREE.Clock();
+
+            setupLights();
+            buildTerrainAndRoads();
+            buildTrafficSignals();
+            buildTaichungLandmarks();
+            buildCityBuildings();
+            buildCalligraphyMarket();
+            buildTaiwanConvenienceStoresAndPoles();
+            buildNightMarketAndJobHub();
+            buildAquaticEcosystem();
+            buildPlayerAndNPCs();
+            setupControls();
+
+            window.addEventListener('resize', onWindowResize);
+            animate();
+        }
+
+        function setupLights() {
+            ambientLight = new THREE.AmbientLight(0xdbeafe, 0.52);
+            scene.add(ambientLight);
+
+            hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x3b4a30, 0.55);
+            scene.add(hemiLight);
+
+            sunLight = new THREE.DirectionalLight(0xfff4dc, 1.05);
+            sunLight.position.set(110, 165, 95);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            sunLight.shadow.camera.near = 20;
+            sunLight.shadow.camera.far = 450;
+            const d = 220;
+            sunLight.shadow.camera.left = -d;
+            sunLight.shadow.camera.right = d;
+            sunLight.shadow.camera.top = d;
+            sunLight.shadow.camera.bottom = -d;
+            sunLight.shadow.bias = -0.0005;
+            scene.add(sunLight);
+        }
+
+        // ==========================================
+        // 3. TERRAIN, DRY ROADS & ALIGNED CROSSWALKS
+        // ==========================================
+        function buildTerrainAndRoads() {
+            // Diorama Base Plinth
+            const plinth = new THREE.Mesh(
+                new THREE.BoxGeometry(432, 14, 432),
+                new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 })
+            );
+            plinth.position.y = -7.05;
+            scene.add(plinth);
+
+            // Main Ground (Muted Natural Grass)
+            const grassTex = createMutedGrassTexture();
+            const ground = new THREE.Mesh(
+                new THREE.PlaneGeometry(420, 420),
+                new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.95, metalness: 0.0 })
+            );
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Calligraphy Greenway Central Promenade (Matte Stone Paving)
+            const pavingTex = createMattePavingTexture();
+            const greenway = new THREE.Mesh(
+                new THREE.PlaneGeometry(24, 416),
+                new THREE.MeshStandardMaterial({ map: pavingTex, roughness: 0.92, metalness: 0.0 })
+            );
+            greenway.rotation.x = -Math.PI / 2;
+            greenway.position.y = 0.02;
+            greenway.receiveShadow = true;
+            scene.add(greenway);
+
+            // Avenue Grid at X/Z = -135, -45, 45, 135 (Road width = 12, Sidewalks at ±7.4)
+            const avenueCoords = [-135, -45, 45, 135];
+            const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.88 });
+            const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x646b75, roughness: 0.92 });
+            const yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xd99b26 });
+            const crosswalkMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 });
+
+            avenueCoords.forEach(coord => {
+                // North-South Avenue (runs along Z, road width X = 12)
+                const nsRoad = new THREE.Mesh(new THREE.PlaneGeometry(12, 420), asphaltMat);
+                nsRoad.rotation.x = -Math.PI / 2;
+                nsRoad.position.set(coord, 0.03, 0);
+                nsRoad.receiveShadow = true;
+                scene.add(nsRoad);
+
+                [-7.4, 7.4].forEach(offset => {
+                    const sw = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.14, 420), sidewalkMat);
+                    sw.position.set(coord + offset, 0.07, 0);
+                    sw.receiveShadow = true;
+                    scene.add(sw);
+                });
+
+                // East-West Avenue (runs along X, road width Z = 12)
+                const ewRoad = new THREE.Mesh(new THREE.PlaneGeometry(420, 12), asphaltMat);
+                ewRoad.rotation.x = -Math.PI / 2;
+                ewRoad.position.set(0, 0.035, coord);
+                ewRoad.receiveShadow = true;
+                scene.add(ewRoad);
+
+                [-7.4, 7.4].forEach(offset => {
+                    const sw = new THREE.Mesh(new THREE.BoxGeometry(420, 0.14, 2.8), sidewalkMat);
+                    sw.position.set(0, 0.07, coord + offset);
+                    sw.receiveShadow = true;
+                    scene.add(sw);
+                });
+
+                // Double Yellow Center Lines (skipping intersections)
+                for (let s = -204; s <= 204; s += 8) {
+                    const nearInter = avenueCoords.some(ic => Math.abs(s - ic) < 9.5);
+                    if (nearInter) continue;
+
+                    const dashNS = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 4.2), yellowLineMat);
+                    dashNS.rotation.x = -Math.PI / 2;
+                    dashNS.position.set(coord, 0.045, s);
+                    scene.add(dashNS);
+
+                    const dashEW = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.22), yellowLineMat);
+                    dashEW.rotation.x = -Math.PI / 2;
+                    dashEW.position.set(s, 0.045, coord);
+                    scene.add(dashEW);
+                }
+            });
+
+            // Helper: Build Properly Oriented Crosswalk Across a Road
+            const addCrosswalk = (cx, cz, acrossNSRoad) => {
+                // If acrossNSRoad is true, pedestrians walk East-West across a North-South road (road width along X = 11.4, stripes spaced along X, long along Z)
+                // If acrossNSRoad is false, pedestrians walk North-South across an East-West road (road width along Z = 11.4, stripes spaced along Z, long along X)
+                for (let offset = -4.5; offset <= 4.5; offset += 1.5) {
+                    const stripe = new THREE.Mesh(
+                        acrossNSRoad
+                            ? new THREE.PlaneGeometry(0.75, 3.0)
+                            : new THREE.PlaneGeometry(3.0, 0.75),
+                        crosswalkMat
+                    );
+                    stripe.rotation.x = -Math.PI / 2;
+                    stripe.position.set(
+                        acrossNSRoad ? cx + offset : cx,
+                        0.048,
+                        acrossNSRoad ? cz : cz + offset
+                    );
+                    scene.add(stripe);
+                }
+            };
+
+            // 1. All 16 Major Avenue Intersections (4 Crosswalks framing each intersection box)
+            avenueCoords.forEach(ix => {
+                avenueCoords.forEach(iz => {
+                    addCrosswalk(ix, iz - 8.2, true);
+                    addCrosswalk(ix, iz + 8.2, true);
+                    addCrosswalk(ix - 8.2, iz, false);
+                    addCrosswalk(ix + 8.2, iz, false);
+                });
+            });
+
+            // 2. Calligraphy Greenway Pedestrian Crosswalks across East-West Avenues (Z = ±45, ±135)
+            // Pedestrians walk North-South along the greenway (X = -7.5 and X = +7.5), crossing the East-West road!
+            avenueCoords.forEach(iz => {
+                addCrosswalk(-7.5, iz, false);
+                addCrosswalk(7.5, iz, false);
+            });
+        }
+
+        // ==========================================
+        // 4. HIGH-CONTRAST CANTILEVER TRAFFIC SIGNALS
+        // ==========================================
+        function buildTrafficSignals() {
+            const avenueCoords = [-135, -45, 45, 135];
+            const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 });
+            const housingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
+            const yellowBandMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
+
+            const createSignalUnit = (x, z, rotY, phaseGroup) => {
+                const group = new THREE.Group();
+                group.position.set(x, 0, z);
+                group.rotation.y = rotY;
+
+                // Vertical pole + yellow hazard stripe
+                const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 6.2, 8), poleMat);
+                pole.position.y = 3.1;
+                pole.castShadow = true;
+                group.add(pole);
+
+                const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.185, 0.9, 8), yellowBandMat);
+                stripe.position.y = 1.2;
+                group.add(stripe);
+
+                // Cantilever arm extending over traffic lane
+                const arm = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.14, 0.14), poleMat);
+                arm.position.set(2.1, 5.9, 0);
+                group.add(arm);
+
+                // Signal box hanging above lane
+                const box = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.72, 0.42), housingMat);
+                box.position.set(3.2, 5.65, 0);
+                group.add(box);
+
+                // Distinct Red, Yellow, Green Lenses (Only ONE lit at a time; others completely dark!)
+                const redMat = new THREE.MeshStandardMaterial({ color: 0x2a0808, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.2 });
+                const yellowMat = new THREE.MeshStandardMaterial({ color: 0x2b2105, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.2 });
+                const greenMat = new THREE.MeshStandardMaterial({ color: 0x052914, emissive: 0x000000, emissiveIntensity: 0, roughness: 0.2 });
+
+                const lensConfigs = [
+                    { lx: 2.55, mat: redMat },
+                    { lx: 3.20, mat: yellowMat },
+                    { lx: 3.85, mat: greenMat }
+                ];
+
+                lensConfigs.forEach(cfg => {
+                    // Front & back protruding glowing lenses so visible from both directions
+                    [-0.22, 0.22].forEach(lz => {
+                        const lens = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 12), cfg.mat);
+                        lens.scale.set(1, 1, 0.45);
+                        lens.position.set(cfg.lx, 5.65, lz);
+                        group.add(lens);
+                    });
+                });
+
+                // Pedestrian Signal Box on pole
+                const pedBox = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.72, 0.38), housingMat);
+                pedBox.position.set(0, 2.75, 0);
+                group.add(pedBox);
+
+                const pedMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.4 });
+                const pedLens = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.42), pedMat);
+                pedLens.position.set(0, 2.75, 0);
+                group.add(pedLens);
+
+                scene.add(group);
+                trafficSignals.push({ phaseGroup, redMat, yellowMat, greenMat, pedMat });
+            };
+
+            // Place signals at all 16 major intersections
+            avenueCoords.forEach(ix => {
+                avenueCoords.forEach(iz => {
+                    createSignalUnit(ix - 6.8, iz - 6.8, 0, 'NS');
+                    createSignalUnit(ix + 6.8, iz + 6.8, Math.PI, 'NS');
+                    createSignalUnit(ix + 6.8, iz - 6.8, -Math.PI / 2, 'EW');
+                    createSignalUnit(ix - 6.8, iz + 6.8, Math.PI / 2, 'EW');
+                });
+            });
+
+            // Also place signals at Calligraphy Greenway crossings (X = ±12, Z = ±45, ±135)
+            avenueCoords.forEach(iz => {
+                createSignalUnit(-12.5, iz - 6.8, 0, 'NS');
+                createSignalUnit(12.5, iz + 6.8, Math.PI, 'NS');
+            });
+        }
+
+        function updateTrafficSignalLights(cycleTime) {
+            // 16s full cycle: 0-6s NS Green / EW Red, 6-8s NS Yellow / EW Red, 8-14s NS Red / EW Green, 14-16s NS Red / EW Yellow
+            const t = cycleTime % 16;
+            let nsState = 'red', ewState = 'green';
+            if (t < 6) { nsState = 'green'; ewState = 'red'; }
+            else if (t < 8) { nsState = 'yellow'; ewState = 'red'; }
+            else if (t < 14) { nsState = 'red'; ewState = 'green'; }
+            else { nsState = 'red'; ewState = 'yellow'; }
+
+            trafficSignals.forEach(sig => {
+                const st = sig.phaseGroup === 'NS' ? nsState : ewState;
+
+                // Strictly extinguish inactive lamps so active color stands out 100%
+                if (st === 'red') {
+                    sig.redMat.color.setHex(0xff2a2a);
+                    sig.redMat.emissive.setHex(0xff1111);
+                    sig.redMat.emissiveIntensity = 2.2;
+
+                    sig.yellowMat.color.setHex(0x1f1906);
+                    sig.yellowMat.emissive.setHex(0x000000);
+                    sig.yellowMat.emissiveIntensity = 0;
+
+                    sig.greenMat.color.setHex(0x061f10);
+                    sig.greenMat.emissive.setHex(0x000000);
+                    sig.greenMat.emissiveIntensity = 0;
+
+                    sig.pedMat.color.setHex(0x22c55e);
+                    sig.pedMat.emissive.setHex(0x22c55e);
+                } else if (st === 'yellow') {
+                    sig.redMat.color.setHex(0x1f0606);
+                    sig.redMat.emissive.setHex(0x000000);
+                    sig.redMat.emissiveIntensity = 0;
+
+                    sig.yellowMat.color.setHex(0xfacc15);
+                    sig.yellowMat.emissive.setHex(0xf59e0b);
+                    sig.yellowMat.emissiveIntensity = 2.2;
+
+                    sig.greenMat.color.setHex(0x061f10);
+                    sig.greenMat.emissive.setHex(0x000000);
+                    sig.greenMat.emissiveIntensity = 0;
+
+                    sig.pedMat.color.setHex(0xef4444);
+                    sig.pedMat.emissive.setHex(0xef4444);
+                } else {
+                    sig.redMat.color.setHex(0x1f0606);
+                    sig.redMat.emissive.setHex(0x000000);
+                    sig.redMat.emissiveIntensity = 0;
+
+                    sig.yellowMat.color.setHex(0x1f1906);
+                    sig.yellowMat.emissive.setHex(0x000000);
+                    sig.yellowMat.emissiveIntensity = 0;
+
+                    sig.greenMat.color.setHex(0x10b981);
+                    sig.greenMat.emissive.setHex(0x00ff88);
+                    sig.greenMat.emissiveIntensity = 2.3;
+
+                    sig.pedMat.color.setHex(0xef4444);
+                    sig.pedMat.emissive.setHex(0xef4444);
+                }
+            });
+
+            return { nsState, ewState };
+        }
+
+        // ==========================================
+        // 5. TAICHUNG LANDMARKS (OPERA HOUSE, PARK, GAOMEI, ROCK STAGE)
+        // ==========================================
+        function buildTaichungLandmarks() {
+            // 1. NATIONAL TAICHUNG THEATER (-90, 0) - Toyo Ito Curved Sound-Cave Architecture
+            const opera = new THREE.Group();
+            opera.position.set(-90, 0, 0);
+
+            const whiteCurveMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.05 });
+            const warmStoneMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.75 });
+            const curvedGlassMat = new THREE.MeshStandardMaterial({
+                color: 0x38bdf8,
+                emissive: 0xfef3c7,
+                emissiveIntensity: 0.35,
+                roughness: 0.12,
+                metalness: 0.65
+            });
+            windowMaterials.push(curvedGlassMat);
+
+            // Landscaped plaza & front reflecting fountain pool (strictly inside block)
+            const plaza = new THREE.Mesh(new THREE.BoxGeometry(50, 0.25, 52), warmStoneMat);
+            plaza.position.y = 0.12;
+            plaza.receiveShadow = true;
+            opera.add(plaza);
+
+            const fountainWater = new THREE.Mesh(
+                new THREE.BoxGeometry(8, 0.15, 28),
+                new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.15, metalness: 0.4 })
+            );
+            fountainWater.position.set(19, 0.26, 0);
+            opera.add(fountainWater);
+
+            // Sculptural Interlocking White Curved Shells ("Sound Cave" Catenary Arches)
+            const shellOffsets = [
+                [-8, 0, -11, 1.05], [8, 0, -11, 1.05],
+                [-8, 0, 11, 1.05], [8, 0, 11, 1.05],
+                [0, 0, 0, 1.25], [-10, 0, 0, 0.95], [10, 0, 0, 0.95]
+            ];
+            shellOffsets.forEach(([sx, sy, sz, sc]) => {
+                const lobe = new THREE.Mesh(new THREE.SphereGeometry(9.6 * sc, 24, 18), whiteCurveMat);
+                lobe.scale.set(1.12, 1.38, 1.18);
+                lobe.position.set(sx, 7.6, sz);
+                lobe.castShadow = true;
+                lobe.receiveShadow = true;
+                opera.add(lobe);
+            });
+
+            // Flat Sky-Garden Roof Terrace capping the organic curves
+            const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(31, 0.7, 36), whiteCurveMat);
+            roofDeck.position.set(0, 16.5, 0);
+            roofDeck.castShadow = true;
+            opera.add(roofDeck);
+
+            const skyGarden = new THREE.Mesh(
+                new THREE.BoxGeometry(27, 0.3, 32),
+                new THREE.MeshStandardMaterial({ color: 0x3f5a32, roughness: 0.9 })
+            );
+            skyGarden.position.set(0, 16.95, 0);
+            opera.add(skyGarden);
+
+            // Signature Hourglass Curved Glass Curtain Walls embedded in the facade
+            [-9.5, 9.5].forEach(gz => {
+                const glassPortal = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 7.2, 14.2, 20, 1, false, 0, Math.PI), curvedGlassMat);
+                glassPortal.rotation.y = Math.PI / 2;
+                glassPortal.position.set(12.2, 7.8, gz);
+                opera.add(glassPortal);
+
+                const backPortal = glassPortal.clone();
+                backPortal.rotation.y = -Math.PI / 2;
+                backPortal.position.set(-12.2, 7.8, gz);
+                opera.add(backPortal);
+            });
+
+            // Grand Main Entrance Glass Arch facing Calligraphy Greenway (+X)
+            const mainEntranceGlass = new THREE.Mesh(new THREE.CylinderGeometry(7.5, 8.8, 15.0, 24, 1, false, 0, Math.PI), curvedGlassMat);
+            mainEntranceGlass.rotation.y = Math.PI / 2;
+            mainEntranceGlass.position.set(13.8, 8.0, 0);
+            opera.add(mainEntranceGlass);
+
+            scene.add(opera);
+            registerCollider(-90, 0, 32, 36);
+
+            // 2. TAICHUNG PARK & RIYUE LAKE (90, 90) - Strictly inside block (away from roads at 45 & 135)
+            const park = new THREE.Group();
+            park.position.set(90, 0, 90);
+
+            const embankment = new THREE.Mesh(
+                new THREE.CylinderGeometry(21.5, 22.5, 0.35, 32),
+                new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 })
+            );
+            embankment.position.y = 0.15;
+            park.add(embankment);
+
+            lakeWaterMat = new THREE.MeshStandardMaterial({
+                color: 0x0e7490,
+                roughness: 0.18,
+                metalness: 0.35
+            });
+            const lake = new THREE.Mesh(new THREE.CylinderGeometry(19.8, 19.8, 0.25, 32), lakeWaterMat);
+            lake.position.y = 0.25;
+            park.add(lake);
+
+            // Lake Heart Pavilion (湖心亭)
+            const pavBase = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.5, 0.8, 16), whiteCurveMat);
+            pavBase.position.y = 0.55;
+            park.add(pavBase);
+
+            const redPillarMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.4 });
+            for (let a = 0; a < 6; a++) {
+                const ang = (a / 6) * Math.PI * 2;
+                const p = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 3.2, 8), redPillarMat);
+                p.position.set(Math.cos(ang) * 3.1, 2.3, Math.sin(ang) * 3.1);
+                park.add(p);
+            }
+            const pavRoof = new THREE.Mesh(
+                new THREE.ConeGeometry(4.8, 2.2, 6),
+                new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45 })
+            );
+            pavRoof.position.y = 4.8;
+            park.add(pavRoof);
+
+            // Red Arch Bridge connecting shore to Pavilion
+            const bridge = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.35, 2.4), redPillarMat);
+            bridge.position.set(-11.5, 0.65, 0);
+            park.add(bridge);
+
+            scene.add(park);
+
+            // 3. GAOMEI WETLANDS (-165, -165) - Classic Teal-Blue Intertidal Sea & Wind Turbines
+            const gaomei = new THREE.Group();
+            gaomei.position.set(-165, 0, -165);
+
+            // Wet mudflat sandbar base (strictly inside X/Z < -144 so roads at -135 stay completely dry!)
+            const mudflat = new THREE.Mesh(
+                new THREE.BoxGeometry(40, 0.18, 40),
+                new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.9 })
+            );
+            mudflat.position.y = 0.08;
+            gaomei.add(mudflat);
+
+            // Classic Coastal Teal-Blue Sea Water (Rich ocean turquoise-blue, never washed-out white!)
+            gaomeiWaterMat = new THREE.MeshStandardMaterial({
+                color: 0x0284c7,
+                emissive: 0x0369a1,
+                emissiveIntensity: 0.18,
+                roughness: 0.22,
+                metalness: 0.25
+            });
+            const seaWater = new THREE.Mesh(new THREE.BoxGeometry(38, 0.22, 38), gaomeiWaterMat);
+            seaWater.position.y = 0.16;
+            gaomei.add(seaWater);
+
+            // Wooden Boardwalk Pier (高美濕地木棧道)
+            const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+            const boardwalk = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.35, 34), woodMat);
+            boardwalk.position.set(4, 0.55, 1);
+            boardwalk.castShadow = true;
+            gaomei.add(boardwalk);
+
+            // Wind Turbines along the coast
+            [-12, 0, 12].forEach((wx, idx) => {
+                const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.65, 24, 10), whiteCurveMat);
+                tower.position.set(wx, 12, -14);
+                tower.castShadow = true;
+                gaomei.add(tower);
+
+                const hub = new THREE.Group();
+                hub.position.set(wx, 23.6, -13.3);
+                for (let b = 0; b < 3; b++) {
+                    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.45, 8.5, 0.12), whiteCurveMat);
+                    blade.position.y = 4.1;
+                    const pivot = new THREE.Group();
+                    pivot.rotation.z = (b * Math.PI * 2) / 3 + idx;
+                    pivot.add(blade);
+                    hub.add(pivot);
+                }
+                hub.userData.isWindmill = true;
+                gaomei.add(hub);
+            });
+
+            scene.add(gaomei);
+
+            // 4. LUCE MEMORIAL CHAPEL (-165, 165)
+            const chapel = new THREE.Group();
+            chapel.position.set(-165, 0, 165);
+            const goldShellMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.25 });
+            [-1, 1].forEach(side => {
+                const wing = new THREE.Mesh(new THREE.ConeGeometry(8.5, 21, 4), goldShellMat);
+                wing.scale.set(0.45, 1, 1.45);
+                wing.position.set(side * 2.4, 10.5, 0);
+                wing.rotation.z = side * 0.16;
+                wing.castShadow = true;
+                chapel.add(wing);
+            });
+            scene.add(chapel);
+            registerCollider(-165, 165, 12, 16);
+
+            // 5. WENXIN ROCK IN TAICHUNG CONCERT STAGE (-90, 90)
+            const rockStage = new THREE.Group();
+            rockStage.position.set(-90, 0, 90);
+
+            const stageFloor = new THREE.Mesh(
+                new THREE.BoxGeometry(26, 1.4, 16),
+                new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.6 })
+            );
+            stageFloor.position.y = 0.7;
+            rockStage.add(stageFloor);
+
+            const arch = new THREE.Mesh(
+                new THREE.TorusGeometry(11.5, 1.1, 10, 24, Math.PI),
+                new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x991b1b, emissiveIntensity: 0.5 })
+            );
+            arch.position.set(0, 1.4, -4);
+            rockStage.add(arch);
+
+            // Giant Twin Speaker Towers with Pulsing Woofers
+            [-11.5, 11.5].forEach(sx => {
+                const stack = new THREE.Mesh(
+                    new THREE.BoxGeometry(3.6, 8.5, 3.2),
+                    new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.5 })
+                );
+                stack.position.set(sx, 5.2, -3.5);
+                rockStage.add(stack);
+
+                [3.2, 6.8].forEach(wy => {
+                    const woofer = new THREE.Mesh(
+                        new THREE.CylinderGeometry(1.25, 1.25, 0.4, 16),
+                        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.7 })
+                    );
+                    woofer.rotation.x = Math.PI / 2;
+                    woofer.position.set(sx, wy, -1.8);
+                    rockStage.add(woofer);
+                    rockWoofers.push(woofer);
+                });
+            });
+
+            // Sweeping Concert Laser Spotlights
+            [-6, 6].forEach((lx, idx) => {
+                const beam = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.15, 2.2, 24, 12, 1, true),
+                    new THREE.MeshBasicMaterial({
+                        color: idx === 0 ? 0xf43f5e : 0x38bdf8,
+                        transparent: true,
+                        opacity: 0.24,
+                        side: THREE.DoubleSide
+                    })
+                );
+                beam.position.set(lx, 12, -2);
+                rockStage.add(beam);
+                rockLasers.push(beam);
+            });
+
+            scene.add(rockStage);
+            registerCollider(-90, 90, 26, 16);
+        }
+
+        // ==========================================
+        // 6. DIVERSE CITY BUILDINGS
+        // ==========================================
+        function buildCityBuildings() {
+            const palette = [0x64748b, 0x78716c, 0x475569, 0x854d0e, 0x334155, 0x57534e];
+            const winMat = new THREE.MeshStandardMaterial({
+                color: 0x93c5fd,
+                emissive: 0xfef08a,
+                emissiveIntensity: 0.15,
+                roughness: 0.2,
+                metalness: 0.5
+            });
+            windowMaterials.push(winMat);
+
+            const buildingSpecs = [
+                // 7th Redevelopment Zone Skyscrapers (around -90, -90)
+                [-72, -72, 13, 44, 13, 'stepped'], [-108, -72, 12, 38, 12, 'cylinder'],
+                [-72, -108, 14, 48, 13, 'stepped'], [-108, -108, 13, 35, 13, 'modern'],
+                // North Commercial District (around 90, -90)
+                [72, -72, 12, 28, 12, 'modern'], [108, -72, 13, 32, 11, 'cylinder'],
+                [72, -108, 12, 26, 12, 'townhouse'], [108, -108, 14, 30, 12, 'modern'],
+                // Central-East Commercial Blocks (around 90, 0)
+                [72, -18, 12, 24, 12, 'modern'], [108, -18, 12, 22, 12, 'townhouse'],
+                [72, 18, 13, 27, 12, 'stepped'], [108, 18, 12, 20, 12, 'townhouse'],
+                // Outer Blocks
+                [165, -90, 14, 24, 14, 'modern'], [165, 0, 14, 22, 14, 'townhouse'],
+                [165, 90, 14, 26, 14, 'modern'], [-165, 0, 13, 22, 13, 'townhouse'],
+                [-165, 90, 13, 24, 13, 'modern'], [90, 165, 14, 20, 13, 'townhouse']
+            ];
+
+            buildingSpecs.forEach(([bx, bz, w, h, d, style], idx) => {
+                const grp = new THREE.Group();
+                grp.position.set(bx, 0, bz);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: palette[idx % palette.length],
+                    roughness: 0.72,
+                    metalness: 0.15
+                });
+
+                if (style === 'cylinder') {
+                    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.48, w * 0.5, h, 20), mat);
+                    cyl.position.y = h / 2;
+                    cyl.castShadow = true;
+                    cyl.receiveShadow = true;
+                    grp.add(cyl);
+
+                    const glassRing = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.49, w * 0.49, h * 0.75, 20), winMat);
+                    glassRing.position.y = h * 0.52;
+                    grp.add(glassRing);
+                } else if (style === 'stepped') {
+                    const lower = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.65, d), mat);
+                    lower.position.y = h * 0.325;
+                    lower.castShadow = true;
+                    lower.receiveShadow = true;
+                    grp.add(lower);
+
+                    const upper = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, h * 0.35, d * 0.72), mat);
+                    upper.position.y = h * 0.825;
+                    upper.castShadow = true;
+                    grp.add(upper);
+
+                    const spire = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.12, 0.25, 6, 8),
+                        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.8 })
+                    );
+                    spire.position.y = h + 3;
+                    grp.add(spire);
+                } else {
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+                    body.position.y = h / 2;
+                    body.castShadow = true;
+                    body.receiveShadow = true;
+                    grp.add(body);
+
+                    if (style === 'townhouse') {
+                        const roof = new THREE.Mesh(
+                            new THREE.ConeGeometry(Math.max(w, d) * 0.72, 4.2, 4),
+                            new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.7 })
+                        );
+                        roof.rotation.y = Math.PI / 4;
+                        roof.position.y = h + 2.1;
+                        grp.add(roof);
+                    }
+                }
+
+                // Illuminated window bands
+                for (let wy = 4; wy < h - 3; wy += 4.5) {
+                    const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 1.3, d + 0.16), winMat);
+                    band.position.y = wy;
+                    grp.add(band);
+                }
+
+                scene.add(grp);
+                registerCollider(bx, bz, w + 0.4, d + 0.4);
+            });
+        }
+
+        // ==========================================
+        // 7. EXPANDED CALLIGRAPHY GREENWAY CREATIVE MARKET
+        // ==========================================
+        function buildCalligraphyMarket() {
+            const canopyColors = [0xf59e0b, 0x0ea5e9, 0xec4899, 0x10b981, 0xf97316, 0x8b5cf6];
+            const marketCoords = [
+                [-6.5, -18], [6.5, -18],
+                [-6.5, -6], [6.5, -6],
+                [-6.5, 18], [6.5, 18],
+                [-6.5, 30], [6.5, 30],
+                [-6.5, -62], [6.5, -62],
+                [-6.5, 62], [6.5, 62]
+            ];
+
+            marketCoords.forEach(([mx, mz], idx) => {
+                const booth = new THREE.Group();
+                booth.position.set(mx, 0, mz);
+
+                const table = new THREE.Mesh(
+                    new THREE.BoxGeometry(3.2, 0.95, 2.2),
+                    new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 })
+                );
+                table.position.y = 0.48;
+                table.castShadow = true;
+                booth.add(table);
+
+                const roof = new THREE.Mesh(
+                    new THREE.ConeGeometry(2.5, 1.4, 4),
+                    new THREE.MeshStandardMaterial({ color: canopyColors[idx % canopyColors.length], roughness: 0.55 })
+                );
+                roof.rotation.y = Math.PI / 4;
+                roof.position.y = 2.85;
+                roof.castShadow = true;
+                booth.add(roof);
+
+                [[-1.4, -0.9], [1.4, -0.9], [-1.4, 0.9], [1.4, 0.9]].forEach(([px, pz]) => {
+                    const post = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.06, 0.06, 2.3, 6),
+                        new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })
+                    );
+                    post.position.set(px, 1.15, pz);
+                    booth.add(post);
+                });
+
+                scene.add(booth);
+                interactiveZones.push({
+                    id: `market_${idx}`,
+                    x: mx, z: mz,
+                    radius: 3.8,
+                    prompt: '逛草悟道文創市集（購買手搖飲 / 小吃 / 玩小遊戲）',
+                    type: 'food'
+                });
+            });
+        }
+
+        // ==========================================
+        // 8. TAIWAN STREETSCAPE: 7-11, FAMILYMART, HI-LIFE & BOTH-SIDE POLES
+        // ==========================================
+        function createCvsSignTexture(brand, vertical = false) {
+            const c = document.createElement('canvas');
+            c.width = vertical ? 160 : 512;
+            c.height = vertical ? 320 : 128;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, c.width, c.height);
+
+            if (brand === '7-ELEVEN') {
+                if (!vertical) {
+                    ctx.fillStyle = '#f97316'; ctx.fillRect(0, 0, 512, 24);
+                    ctx.fillStyle = '#15803d'; ctx.fillRect(0, 24, 512, 80);
+                    ctx.fillStyle = '#dc2626'; ctx.fillRect(0, 104, 512, 24);
+                    ctx.fillStyle = '#ffffff'; ctx.font = '900 54px Inter, sans-serif';
+                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText('7-ELEVEN', 256, 65);
+                } else {
+                    ctx.fillStyle = '#f97316'; ctx.fillRect(0, 0, 160, 44);
+                    ctx.fillStyle = '#15803d'; ctx.fillRect(0, 44, 160, 232);
+                    ctx.fillStyle = '#dc2626'; ctx.fillRect(0, 276, 160, 44);
+                    ctx.fillStyle = '#ffffff'; ctx.font = '900 84px Inter, sans-serif';
+                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText('7', 80, 130);
+                    ctx.font = '900 26px Inter, sans-serif';
+                    ctx.fillText('ELEVEN', 80, 210);
+                }
+            } else if (brand === 'FamilyMart') {
+                if (!vertical) {
+                    ctx.fillStyle = '#0284c7'; ctx.fillRect(0, 0, 512, 34);
+                    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 34, 512, 60);
+                    ctx.fillStyle = '#16a34a'; ctx.fillRect(0, 94, 512, 34);
+                    ctx.fillStyle = '#0369a1'; ctx.font = '900 48px Inter, sans-serif';
+                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText('FamilyMart 全家', 256, 65);
+                } else {
+                    ctx.fillStyle = '#0284c7'; ctx.fillRect(0, 0, 160, 95);
+                    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 95, 160, 130);
+                    ctx.fillStyle = '#16a34a'; ctx.fillRect(0, 225, 160, 95);
+                    ctx.fillStyle = '#0369a1'; ctx.font = '900 44px sans-serif';
+                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText('全家', 80, 160);
+                }
+            } else {
+                // Hi-Life 萊爾富
+                if (!vertical) {
+                    ctx.fillStyle = '#dc2626'; ctx.fillRect(0, 0, 512, 86);
+                    ctx.fillStyle = '#1d4ed8'; ctx.fillRect(0, 86, 512, 42);
+                    ctx.fillStyle = '#ffffff'; ctx.font = '900 48px Inter, sans-serif';
+                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText('Hi-Life 萊爾富', 256, 46);
+                } else {
+                    ctx.fillStyle = '#dc2626'; ctx.fillRect(0, 0, 160, 220);
+                    ctx.fillStyle = '#1d4ed8'; ctx.fillRect(0, 220, 160, 100);
+                    ctx.fillStyle = '#ffffff'; ctx.font = '900 38px sans-serif';
+                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText('萊爾富', 80, 115);
+                }
+            }
+            return new THREE.CanvasTexture(c);
+        }
+
+        function createConvenienceStore(x, z, rotY, brand, branchName) {
+            const store = new THREE.Group();
+            store.position.set(x, 0, z);
+            store.rotation.y = rotY;
+
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
+            const glassMat = new THREE.MeshStandardMaterial({
+                color: 0xbae6fd,
+                emissive: 0xfef3c7,
+                emissiveIntensity: 0.4,
+                roughness: 0.2,
+                metalness: 0.3
+            });
+            windowMaterials.push(glassMat);
+
+            const body = new THREE.Mesh(new THREE.BoxGeometry(9.6, 4.3, 7.2), wallMat);
+            body.position.y = 2.15;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            store.add(body);
+
+            const signTex = createCvsSignTexture(brand, false);
+            const signMat = new THREE.MeshStandardMaterial({
+                map: signTex,
+                emissive: 0xffffff,
+                emissiveMap: signTex,
+                emissiveIntensity: 0.5
+            });
+            const fascia = new THREE.Mesh(new THREE.BoxGeometry(10.0, 1.1, 0.3), signMat);
+            fascia.position.set(0, 3.75, 3.75);
+            store.add(fascia);
+
+            const storefront = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.6, 0.16), glassMat);
+            storefront.position.set(0, 1.45, 3.62);
+            store.add(storefront);
+
+            // Protruding Vertical Lightbox
+            const vertTex = createCvsSignTexture(brand, true);
+            const vertMat = new THREE.MeshStandardMaterial({
+                map: vertTex,
+                emissive: 0xffffff,
+                emissiveMap: vertTex,
+                emissiveIntensity: 0.6
+            });
+            const blade = new THREE.Mesh(new THREE.BoxGeometry(0.26, 3.0, 1.4), vertMat);
+            blade.position.set(5.3, 4.0, 3.2);
+            store.add(blade);
+
+            scene.add(store);
+
+            const isRot90 = Math.abs(Math.sin(rotY)) > 0.7;
+            registerCollider(x, z, isRot90 ? 7.6 : 10.0, isRot90 ? 10.0 : 7.6);
+
+            const doorX = x + Math.sin(rotY) * 5.2;
+            const doorZ = z + Math.cos(rotY) * 5.2;
+            interactiveZones.push({
+                id: `cvs_${x}_${z}`,
+                x: doorX, z: doorZ,
+                radius: 4.6,
+                prompt: `進入 ${branchName}（茶葉蛋 / 御飯糰 / 霜淇淋 / 咖啡）`,
+                type: 'cvs',
+                brandName: branchName
+            });
+            cvsLocations.push({ x, z, brand });
+        }
+
+        function buildTaiwanConvenienceStoresAndPoles() {
+            // High-density Taiwanese Convenience Stores (every 2-3 blocks across Taichung!)
+            const stores = [
+                [26, -24, -Math.PI / 2, '7-ELEVEN', '7-ELEVEN 草悟道門市'],
+                [-26, -24, Math.PI / 2, 'FamilyMart', '全家 公益綠園道店'],
+                [26, 68, -Math.PI / 2, 'Hi-Life', '萊爾富 向上路門市'],
+                [-26, -110, Math.PI / 2, '7-ELEVEN', '7-ELEVEN 逢甲夜市門市'],
+                [26, -110, -Math.PI / 2, 'FamilyMart', '全家 逢甲福星店'],
+                [-64, -24, 0, 'FamilyMart', '全家 惠來歌劇院店'],
+                [64, -24, 0, '7-ELEVEN', '7-ELEVEN 台灣大道門市'],
+                [64, 64, Math.PI, 'Hi-Life', '萊爾富 台中公園店'],
+                [-64, 64, Math.PI, '7-ELEVEN', '7-ELEVEN 文心森林店'],
+                [154, -24, -Math.PI / 2, 'FamilyMart', '全家 太平中山店']
+            ];
+            stores.forEach(([x, z, r, brand, name]) => createConvenienceStore(x, z, r, brand, name));
+
+            // Concrete Utility Poles & Overhead Wires on BOTH sides of major roads
+            const concreteMat = new THREE.MeshStandardMaterial({ color: 0x7c8694, roughness: 0.85 });
+            const hazardYellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.45 });
+            const hazardBlackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 });
+            const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5 });
+            const transformerMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.5 });
+            const wireMat = new THREE.LineBasicMaterial({ color: 0x1e293b });
+
+            const createUtilityPole = (px, pz, alignAlongX, hasTransformer) => {
+                const poleGroup = new THREE.Group();
+                poleGroup.position.set(px, 0, pz);
+                poleGroup.rotation.y = alignAlongX ? Math.PI / 2 : 0;
+
+                const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 9.2, 8), concreteMat);
+                mast.position.y = 4.6;
+                mast.castShadow = true;
+                poleGroup.add(mast);
+
+                for (let s = 0; s < 5; s++) {
+                    const band = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.22, 0.22, 0.24, 8),
+                        s % 2 === 0 ? hazardYellowMat : hazardBlackMat
+                    );
+                    band.position.y = 0.8 + s * 0.24;
+                    poleGroup.add(band);
+                }
+
+                [7.7, 8.6].forEach(armY => {
+                    const arm = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.12), steelMat);
+                    arm.position.y = armY;
+                    poleGroup.add(arm);
+                });
+
+                if (hasTransformer) {
+                    const trans = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 1.1, 10), transformerMat);
+                    trans.position.set(0.52, 6.3, 0);
+                    poleGroup.add(trans);
+                }
+
+                scene.add(poleGroup);
+
+                const cosR = Math.cos(poleGroup.rotation.y);
+                const sinR = Math.sin(poleGroup.rotation.y);
+                return [-0.9, 0, 0.9].map(lx => new THREE.Vector3(px + lx * cosR, 8.75, pz - lx * sinR));
+            };
+
+            const stringWireLine = (coords, alignAlongX) => {
+                let prev = null;
+                coords.forEach(([px, pz], idx) => {
+                    const anchors = createUtilityPole(px, pz, alignAlongX, idx % 3 === 1);
+                    if (prev) {
+                        for (let w = 0; w < 3; w++) {
+                            const mid = prev[w].clone().add(anchors[w]).multiplyScalar(0.5);
+                            mid.y -= 0.95;
+                            const curve = new THREE.QuadraticBezierCurve3(prev[w], mid, anchors[w]);
+                            scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(8)), wireMat));
+                        }
+                    }
+                    prev = anchors;
+                });
+            };
+
+            const stations = [-165, -105, -75, -18, 18, 75, 105, 165];
+            // BOTH sides of Z = ±45 and X = ±45 avenues!
+            [-52.4, -37.6, 37.6, 52.4].forEach(zSide => {
+                stringWireLine(stations.map(x => [x, zSide]), true);
+            });
+            [-52.4, -37.6, 37.6, 52.4].forEach(xSide => {
+                stringWireLine(stations.map(z => [xSide, z]), false);
+            });
+        }
+
+        // ==========================================
+        // 9. FENGJIA NIGHT MARKET & PART-TIME JOB HUB
+        // ==========================================
+        function buildNightMarketAndJobHub() {
+            const stalls = [
+                { x: -24, z: -158, title: '🧋 逢甲手搖飲與小吃攤', type: 'food', color: 0xf43f5e },
+                { x: -16, z: -158, title: '🐠 夜市撈金魚攤位', type: 'goldfish', color: 0x0ea5e9 },
+                { x: -24, z: -168, title: '🎲 九宮格賓果連線攤', type: 'bingo', color: 0x8b5cf6 },
+                { x: -16, z: -168, title: '🎯 射氣球與投籃機', type: 'balloon', color: 0xf59e0b }
+            ];
+
+            stalls.forEach(st => {
+                const grp = new THREE.Group();
+                grp.position.set(st.x, 0, st.z);
+
+                const counter = new THREE.Mesh(
+                    new THREE.BoxGeometry(4.4, 1.1, 2.6),
+                    new THREE.MeshStandardMaterial({ color: 0x78350f })
+                );
+                counter.position.y = 0.55;
+                grp.add(counter);
+
+                const awning = new THREE.Mesh(
+                    new THREE.BoxGeometry(4.8, 0.35, 3.2),
+                    new THREE.MeshStandardMaterial({ color: st.color, emissive: st.color, emissiveIntensity: 0.35 })
+                );
+                awning.position.y = 2.9;
+                grp.add(awning);
+
+                scene.add(grp);
+                interactiveZones.push({
+                    id: `nm_${st.x}_${st.z}`,
+                    x: st.x, z: st.z,
+                    radius: 4.2,
+                    prompt: st.title,
+                    type: st.type
+                });
+            });
+
+            // Taichung Part-Time Job Center (165, 165)
+            const jobHub = new THREE.Group();
+            jobHub.position.set(165, 0, 165);
+            const hubBody = new THREE.Mesh(
+                new THREE.BoxGeometry(14, 7, 12),
+                new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.5 })
+            );
+            hubBody.position.y = 3.5;
+            hubBody.castShadow = true;
+            jobHub.add(hubBody);
+
+            const hubSign = new THREE.Mesh(
+                new THREE.BoxGeometry(12, 1.6, 0.4),
+                new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 0.5 })
+            );
+            hubSign.position.set(0, 6.2, -6.1);
+            jobHub.add(hubSign);
+
+            scene.add(jobHub);
+            registerCollider(165, 165, 14.4, 12.4);
+            interactiveZones.push({
+                id: 'job_hub',
+                x: 165, z: 156,
+                radius: 5.5,
+                prompt: '進入台中打工賺錢中心（搖手搖飲 / 美食外送）',
+                type: 'job'
+            });
+        }
+
+        // ==========================================
+        // 10. AQUATIC ECOSYSTEM (REALISTIC FISH, SEA TURTLES, FIDDLER CRABS)
+        // ==========================================
+        function createArticulatedFish(x, z, colorHex, scale = 1) {
+            const fish = new THREE.Group();
+            fish.position.set(x, 0.34, z);
+            fish.scale.setScalar(scale);
+
+            const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.25, metalness: 0.2 });
+            const finMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.4, side: THREE.DoubleSide });
+
+            // Streamlined body
+            const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10), bodyMat);
+            body.scale.set(0.55, 0.72, 1.85);
+            fish.add(body);
+
+            // Dorsal fin
+            const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.45, 4), finMat);
+            dorsal.rotation.x = -0.4;
+            dorsal.position.set(0, 0.35, -0.05);
+            fish.add(dorsal);
+
+            // Articulated tail pivot
+            const tailPivot = new THREE.Group();
+            tailPivot.position.set(0, 0, -0.78);
+            const tailFin = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.65), finMat);
+            tailFin.rotation.y = Math.PI / 2;
+            tailFin.position.z = -0.26;
+            tailPivot.add(tailFin);
+            fish.add(tailPivot);
+
+            scene.add(fish);
+            aquaticCreatures.push({
+                mesh: fish,
+                tailPivot,
+                kind: 'fish',
+                centerX: x,
+                centerZ: z,
+                radius: 4.5 + Math.random() * 5,
+                angle: Math.random() * Math.PI * 2,
+                speed: 0.55 + Math.random() * 0.45,
+                phase: Math.random() * 10
+            });
+        }
+
+        function createRealisticTurtle(x, z, scale = 1) {
+            const turtle = new THREE.Group();
+            turtle.position.set(x, 0.36, z);
+            turtle.scale.setScalar(scale);
+
+            const shellMat = new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.45 });
+            const rimMat = new THREE.MeshStandardMaterial({ color: 0xca8a04, roughness: 0.5 });
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.55 });
+
+            // Domed Carapace + Scute Rim
+            const shell = new THREE.Mesh(new THREE.SphereGeometry(0.68, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), shellMat);
+            shell.scale.set(0.88, 0.62, 1.15);
+            turtle.add(shell);
+
+            const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.68, 0.12, 14), rimMat);
+            rim.scale.set(0.88, 1, 1.15);
+            rim.position.y = 0.04;
+            turtle.add(rim);
+
+            // Head + Eyes
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), skinMat);
+            head.scale.set(0.85, 0.85, 1.25);
+            head.position.set(0, 0.12, 0.82);
+            turtle.add(head);
+
+            // 4 Paddling Flippers
+            const flippers = [];
+            [[-0.55, 0.35], [0.55, 0.35], [-0.48, -0.42], [0.48, -0.42]].forEach(([fx, fz]) => {
+                const fl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.22), skinMat);
+                fl.position.set(fx, 0.04, fz);
+                turtle.add(fl);
+                flippers.push(fl);
+            });
+
+            scene.add(turtle);
+            aquaticCreatures.push({
+                mesh: turtle,
+                flippers,
+                kind: 'turtle',
+                centerX: x,
+                centerZ: z,
+                radius: 5.5 + Math.random() * 5,
+                angle: Math.random() * Math.PI * 2,
+                speed: 0.28 + Math.random() * 0.15,
+                phase: Math.random() * 10
+            });
+        }
+
+        function createFiddlerCrab(x, z) {
+            const crab = new THREE.Group();
+            crab.position.set(x, 0.30, z);
+            const body = new THREE.Mesh(
+                new THREE.BoxGeometry(0.32, 0.14, 0.24),
+                new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4 })
+            );
+            crab.add(body);
+
+            // Giant waving claw
+            const bigClaw = new THREE.Mesh(
+                new THREE.BoxGeometry(0.28, 0.16, 0.14),
+                new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.3 })
+            );
+            bigClaw.position.set(0.26, 0.06, 0.1);
+            crab.add(bigClaw);
+
+            scene.add(crab);
+            aquaticCreatures.push({
+                mesh: crab,
+                bigClaw,
+                kind: 'crab',
+                centerX: x,
+                centerZ: z,
+                radius: 1.4,
+                angle: Math.random() * Math.PI * 2,
+                speed: 0.8,
+                phase: Math.random() * 10
+            });
+        }
+
+        function buildAquaticEcosystem() {
+            // 1. Gaomei Wetlands (-165, -165) Rich Intertidal Marine Life
+            const fishColors = [0xf97316, 0x38bdf8, 0xfacc15, 0xf43f5e, 0x34d399];
+            for (let i = 0; i < 10; i++) {
+                createArticulatedFish(
+                    -165 + (Math.random() - 0.5) * 24,
+                    -165 + (Math.random() - 0.5) * 24,
+                    fishColors[i % fishColors.length],
+                    0.85 + Math.random() * 0.45
+                );
+            }
+            for (let t = 0; t < 4; t++) {
+                createRealisticTurtle(
+                    -165 + (Math.random() - 0.5) * 22,
+                    -165 + (Math.random() - 0.5) * 22,
+                    1.05
+                );
+            }
+            for (let c = 0; c < 6; c++) {
+                createFiddlerCrab(-161 + (Math.random() - 0.5) * 14, -165 + (Math.random() - 0.5) * 24);
+            }
+
+            // 2. Taichung Park Riyue Lake (90, 90) Koi & Terrapins
+            for (let i = 0; i < 8; i++) {
+                createArticulatedFish(
+                    90 + (Math.random() - 0.5) * 22,
+                    90 + (Math.random() - 0.5) * 22,
+                    i % 2 === 0 ? 0xf97316 : 0xfef08a,
+                    0.9
+                );
+            }
+            for (let t = 0; t < 3; t++) {
+                createRealisticTurtle(90 + (Math.random() - 0.5) * 18, 90 + (Math.random() - 0.5) * 18, 0.9);
+            }
+        }
+
+        // ==========================================
+        // 11. PLAYER, VEHICLES, REALISTIC NPC CARS & SMASH PHYSICS
+        // ==========================================
+        function buildPlayerAndNPCs() {
+            // Player Character
+            playerGroup = new THREE.Group();
+            playerGroup.position.copy(playerState.pos);
+
+            const torso = new THREE.Mesh(
+                new THREE.BoxGeometry(0.75, 1.0, 0.42),
+                new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.6 })
+            );
+            torso.position.y = 1.25;
+            torso.castShadow = true;
+            playerGroup.add(torso);
+
+            playerHeadMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(0.56, 0.56, 0.56),
+                new THREE.MeshStandardMaterial({ color: 0xfcd34d, roughness: 0.5 })
+            );
+            playerHeadMesh.position.y = 2.08;
+            playerHeadMesh.castShadow = true;
+            playerGroup.add(playerHeadMesh);
+
+            const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+            playerLeftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.78, 0.3), legMat);
+            playerLeftLeg.position.set(-0.2, 0.39, 0);
+            playerGroup.add(playerLeftLeg);
+
+            playerRightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.78, 0.3), legMat);
+            playerRightLeg.position.set(0.2, 0.39, 0);
+            playerGroup.add(playerRightLeg);
+
+            scene.add(playerGroup);
+
+            // Summonable Vehicle Group
+            vehicleGroup = new THREE.Group();
+            vehicleGroup.visible = false;
+            scene.add(vehicleGroup);
+
+            // Realistic NPC Cars, Taxis, SUVs & Taichung City Buses
+            const routes = [
+                { lane: -47.4, dir: 1, axis: 'Z' },
+                { lane: -42.6, dir: -1, axis: 'Z' },
+                { lane: 42.6, dir: 1, axis: 'Z' },
+                { lane: 47.4, dir: -1, axis: 'Z' },
+                { lane: -47.4, dir: -1, axis: 'X' },
+                { lane: -42.6, dir: 1, axis: 'X' },
+                { lane: 42.6, dir: -1, axis: 'X' },
+                { lane: 47.4, dir: 1, axis: 'X' }
+            ];
+
+            const carTypes = [
+                { kind: 'taxi', color: 0xfacc15, w: 2.0, h: 1.45, l: 4.4 },
+                { kind: 'sedan', color: 0xe2e8f0, w: 2.0, h: 1.4, l: 4.5 },
+                { kind: 'suv', color: 0x334155, w: 2.15, h: 1.75, l: 4.7 },
+                { kind: 'bus', color: 0x16a34a, w: 2.5, h: 2.8, l: 8.4 }
+            ];
+
+            routes.forEach((rt, rIdx) => {
+                for (let k = 0; k < 2; k++) {
+                    const spec = carTypes[(rIdx + k) % carTypes.length];
+                    const car = buildDetailedVehicleMesh(spec);
+                    const startPos = -140 + k * 175 + rIdx * 15;
+                    if (rt.axis === 'Z') {
+                        car.position.set(rt.lane, 0, startPos);
+                        car.rotation.y = rt.dir > 0 ? 0 : Math.PI;
+                    } else {
+                        car.position.set(startPos, 0, rt.lane);
+                        car.rotation.y = rt.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+                    }
+                    scene.add(car);
+                    npcCars.push({
+                        mesh: car,
+                        axis: rt.axis,
+                        lane: rt.lane,
+                        dir: rt.dir,
+                        baseSpeed: spec.kind === 'bus' ? 11 : 15,
+                        length: spec.l,
+                        smashedTimer: 0,
+                        vel: new THREE.Vector3(),
+                        angVel: new THREE.Vector3()
+                    });
+                }
+            });
+
+            // NPC Pedestrians on Calligraphy Greenway & Sidewalks
+            const shirtColors = [0xf43f5e, 0x38bdf8, 0xa855f7, 0xf59e0b, 0x10b981];
+            for (let i = 0; i < 22; i++) {
+                const ped = new THREE.Group();
+                const body = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.65, 1.0, 0.38),
+                    new THREE.MeshStandardMaterial({ color: shirtColors[i % shirtColors.length] })
+                );
+                body.position.y = 1.15;
+                body.castShadow = true;
+                ped.add(body);
+
+                const head = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.48, 0.48, 0.48),
+                    new THREE.MeshStandardMaterial({ color: 0xfde68a })
+                );
+                head.position.y = 1.92;
+                ped.add(head);
+
+                const px = (i % 2 === 0 ? -4.5 : 4.5) + (Math.random() - 0.5) * 4;
+                const pz = -150 + i * 14;
+                ped.position.set(px, 0, pz);
+                scene.add(ped);
+
+                npcPedestrians.push({
+                    mesh: ped,
+                    homeX: px,
+                    dirZ: i % 2 === 0 ? 1 : -1,
+                    speed: 2.4 + Math.random() * 1.2,
+                    smashedTimer: 0,
+                    vel: new THREE.Vector3(),
+                    angVel: new THREE.Vector3()
+                });
+            }
+        }
+
+        function buildDetailedVehicleMesh(spec) {
+            const g = new THREE.Group();
+            const bodyMat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.3, metalness: 0.45 });
+            const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.8 });
+
+            const chassis = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.h * 0.55, spec.l), bodyMat);
+            chassis.position.y = 0.38 + spec.h * 0.275;
+            chassis.castShadow = true;
+            g.add(chassis);
+
+            const cabin = new THREE.Mesh(
+                new THREE.BoxGeometry(spec.w * 0.88, spec.h * 0.45, spec.kind === 'bus' ? spec.l * 0.94 : spec.l * 0.54),
+                spec.kind === 'bus' ? bodyMat : glassMat
+            );
+            cabin.position.set(0, 0.38 + spec.h * 0.72, spec.kind === 'bus' ? 0 : -0.15);
+            g.add(cabin);
+
+            if (spec.kind === 'taxi') {
+                const sign = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.75, 0.26, 0.32),
+                    new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfacc15, emissiveIntensity: 1.2 })
+                );
+                sign.position.set(0, 0.38 + spec.h + 0.12, -0.1);
+                g.add(sign);
+            }
+
+            // Headlights & Brake Lights
+            const hlMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 0.6 });
+            carHeadlightMaterials.push(hlMat);
+            const blMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, emissive: 0xef4444, emissiveIntensity: 0.5 });
+
+            [-spec.w * 0.34, spec.w * 0.34].forEach(lx => {
+                const hl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.1), hlMat);
+                hl.position.set(lx, 0.62, spec.l * 0.5 + 0.02);
+                g.add(hl);
+
+                const bl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.1), blMat);
+                bl.position.set(lx, 0.65, -spec.l * 0.5 - 0.02);
+                g.add(bl);
+            });
+
+            // 4 Wheels
+            const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
+            const zOff = spec.l * 0.32;
+            const xOff = spec.w * 0.48;
+            [[-xOff, zOff], [xOff, zOff], [-xOff, -zOff], [xOff, -zOff]].forEach(([wx, wz]) => {
+                const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.26, 12), wheelMat);
+                wheel.rotation.z = Math.PI / 2;
+                wheel.position.set(wx, 0.38, wz);
+                g.add(wheel);
+            });
+
+            g.userData.brakeMat = blMat;
+            return g;
+        }
+
+        function summonVehicle(type) {
+            playerState.vehicle = type;
+            ['walk', 'car', 'scooter', 'supercar'].forEach(v => {
+                const btn = document.getElementById(`veh-${v}`);
+                if (btn) btn.classList.toggle('btn-active', v === type);
+            });
+
+            while (vehicleGroup.children.length > 0) vehicleGroup.remove(vehicleGroup.children[0]);
+            vehicleWheels = [];
+
+            if (type === 'walk') {
+                vehicleGroup.visible = false;
+                playerGroup.visible = true;
+                return;
+            }
+
+            vehicleGroup.visible = true;
+            playerGroup.visible = type === 'scooter';
+
+            if (type === 'scooter') {
+                const body = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.68, 0.75, 1.85),
+                    new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3 })
+                );
+                body.position.y = 0.65;
+                vehicleGroup.add(body);
+            } else {
+                const isSuper = type === 'supercar';
+                const mesh = buildDetailedVehicleMesh({
+                    kind: isSuper ? 'supercar' : 'sedan',
+                    color: isSuper ? 0xef4444 : 0xf8fafc,
+                    w: isSuper ? 2.15 : 2.0,
+                    h: isSuper ? 1.18 : 1.42,
+                    l: isSuper ? 4.6 : 4.4
+                });
+                vehicleGroup.add(mesh);
+            }
+            if (document.activeElement) document.activeElement.blur();
+        }
+
+        // ==========================================
+        // 12. CAMERA SWITCHING, CONTROLS & COLLISION
+        // ==========================================
+        function switchCameraMode(mode) {
+            cameraMode = mode;
+            isDraggingCamera = false;
+            ['third', 'top', 'first'].forEach(m => {
+                const btn = document.getElementById(`cam-${m}`);
+                if (btn) btn.classList.toggle('btn-active', m === mode);
+            });
+
+            if (mode === 'third') {
+                camPitch = 0.42;
+                camZoom = 22;
+            } else if (mode === 'top') {
+                camPitch = 1.25;
+                camZoom = 56;
+            } else if (mode === 'first') {
+                camYaw = playerState.yaw;
+                camPitch = 0.05;
+            }
+            if (playerHeadMesh) playerHeadMesh.visible = mode !== 'first';
+            if (document.activeElement) document.activeElement.blur();
+        }
+
+        function setTimeOfDay(mode) {
+            timeMode = mode;
+            ['day', 'sunset', 'night'].forEach(m => {
+                const btn = document.getElementById(`time-${m}`);
+                if (btn) btn.classList.toggle('btn-active', m === mode);
+            });
+
+            const badge = document.getElementById('weather-badge');
+            if (mode === 'day') {
+                scene.background.setHex(0x9ec5e5);
+                scene.fog.color.setHex(0x9ec5e5);
+                sunLight.color.setHex(0xfff4dc);
+                sunLight.intensity = 1.05;
+                ambientLight.intensity = 0.52;
+                renderer.toneMappingExposure = 0.88;
+                badge.textContent = '☀️ 晴朗白天';
+                if (gaomeiWaterMat) gaomeiWaterMat.color.setHex(0x0284c7);
+                windowMaterials.forEach(m => m.emissiveIntensity = 0.15);
+                carHeadlightMaterials.forEach(m => m.emissiveIntensity = 0.4);
+            } else if (mode === 'sunset') {
+                scene.background.setHex(0xd97742);
+                scene.fog.color.setHex(0xd97742);
+                sunLight.color.setHex(0xfb923c);
+                sunLight.intensity = 0.95;
+                ambientLight.intensity = 0.45;
+                renderer.toneMappingExposure = 0.86;
+                badge.textContent = '🌅 高美夕陽';
+                if (gaomeiWaterMat) gaomeiWaterMat.color.setHex(0x0e7490);
+                windowMaterials.forEach(m => m.emissiveIntensity = 0.55);
+                carHeadlightMaterials.forEach(m => m.emissiveIntensity = 1.4);
+            } else {
+                scene.background.setHex(0x0f172a);
+                scene.fog.color.setHex(0x0f172a);
+                sunLight.color.setHex(0x64748b);
+                sunLight.intensity = 0.28;
+                ambientLight.intensity = 0.26;
+                renderer.toneMappingExposure = 0.92;
+                badge.textContent = '🌙 璀璨夜景';
+                if (gaomeiWaterMat) gaomeiWaterMat.color.setHex(0x0369a1);
+                windowMaterials.forEach(m => m.emissiveIntensity = 1.1);
+                carHeadlightMaterials.forEach(m => m.emissiveIntensity = 2.4);
+            }
+            if (document.activeElement) document.activeElement.blur();
+        }
+
+        function toggleTeleportPanel() {
+            const panel = document.getElementById('teleport-panel');
+            const btn = document.getElementById('toggle-tp-btn');
+            const hidden = panel.classList.toggle('hidden');
+            btn.textContent = hidden ? '📍 展開傳送 ▴' : '📍 收合傳送 ▾';
+        }
+
+        function teleportTo(x, z) {
+            playerState.pos.set(x, 0, z);
+            playerState.speed = 0;
+            if (document.activeElement) document.activeElement.blur();
+        }
+
+        function setupControls() {
+            const dom = renderer.domElement;
+
+            window.addEventListener('keydown', e => {
+                keysPressed[e.code] = true;
+                if (e.code === 'Digit1') summonVehicle('car');
+                if (e.code === 'Digit2') summonVehicle('scooter');
+                if (e.code === 'Digit3') summonVehicle('supercar');
+                if (e.code === 'Digit0') summonVehicle('walk');
+                if (e.code === 'KeyV') {
+                    const order = ['third', 'top', 'first'];
+                    switchCameraMode(order[(order.indexOf(cameraMode) + 1) % 3]);
+                }
+                if (e.code === 'KeyE') triggerInteraction();
+            });
+
+            window.addEventListener('keyup', e => {
+                keysPressed[e.code] = false;
+            });
+
+            window.addEventListener('blur', () => {
+                Object.keys(keysPressed).forEach(k => keysPressed[k] = false);
+                isDraggingCamera = false;
+            });
+
+            dom.addEventListener('mousedown', e => {
+                isDraggingCamera = true;
+                prevMouse = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mousemove', e => {
+                if (!isDraggingCamera) return;
+                const dx = e.clientX - prevMouse.x;
+                const dy = e.clientY - prevMouse.y;
+                prevMouse = { x: e.clientX, y: e.clientY };
+
+                camYaw -= dx * 0.0065;
+                if (cameraMode === 'first') {
+                    playerState.yaw = camYaw;
+                    camPitch = Math.max(-0.45, Math.min(0.65, camPitch - dy * 0.005));
+                } else {
+                    camPitch = Math.max(0.14, Math.min(1.38, camPitch + dy * 0.005));
+                }
+            });
+
+            window.addEventListener('mouseup', () => { isDraggingCamera = false; });
+
+            dom.addEventListener('wheel', e => {
+                if (cameraMode === 'first') return;
+                camZoom = Math.max(10, Math.min(75, camZoom + e.deltaY * 0.02));
+            }, { passive: true });
+        }
+
+        function resolveSolidCollisions(pos, radius) {
+            for (let i = 0; i < solidColliders.length; i++) {
+                const b = solidColliders[i];
+                const closestX = Math.max(b.minX, Math.min(pos.x, b.maxX));
+                const closestZ = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
+                const dx = pos.x - closestX;
+                const dz = pos.z - closestZ;
+                const distSq = dx * dx + dz * dz;
+                if (distSq < radius * radius) {
+                    const dist = Math.sqrt(distSq) || 0.001;
+                    const push = radius - dist;
+                    pos.x += (dx / dist) * push;
+                    pos.z += (dz / dist) * push;
+                }
+            }
+        }
+
+        // ==========================================
+        // 13. SMASH PHYSICS & SOUND EFFECTS
+        // ==========================================
+        let audioCtx = null;
+        function playTone(freq, type = 'sine', dur = 0.14, vol = 0.15) {
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(freq * 0.45, audioCtx.currentTime + dur);
+                gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + dur);
+            } catch (e) {}
+        }
+
+        function spawnSmashSparks(pos) {
+            for (let i = 0; i < 10; i++) {
+                const spark = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.24, 0.24, 0.24),
+                    new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xfacc15 : 0xf97316 })
+                );
+                spark.position.copy(pos).add(new THREE.Vector3(0, 1.0, 0));
+                scene.add(spark);
+                smashParticles.push({
+                    mesh: spark,
+                    vel: new THREE.Vector3((Math.random() - 0.5) * 14, 5 + Math.random() * 8, (Math.random() - 0.5) * 14),
+                    life: 0.65
+                });
+            }
+        }
+
+        function registerSmashHit(targetObj, impactDir, power) {
+            targetObj.smashedTimer = 3.8;
+            targetObj.vel.set(
+                impactDir.x * power + (Math.random() - 0.5) * 4,
+                7.5 + power * 0.42,
+                impactDir.z * power + (Math.random() - 0.5) * 4
+            );
+            targetObj.angVel.set((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10);
+            smashTotal++;
+            document.getElementById('smash-count').textContent = smashTotal;
+            cameraShake = Math.min(0.65, 0.25 + power * 0.015);
+            spawnSmashSparks(targetObj.mesh.position);
+            playTone(175, 'sawtooth', 0.22, 0.18);
+        }
+
+        // Rock Music Synthesizer Toggle
+        let rockInterval = null;
+        function toggleRockMusic() {
+            const btn = document.getElementById('rock-btn');
+            if (rockInterval) {
+                clearInterval(rockInterval);
+                rockInterval = null;
+                btn.textContent = '🎸 搖滾開唱';
+                btn.classList.remove('btn-active');
+                return;
+            }
+            btn.textContent = '🔊 搖滾中...';
+            btn.classList.add('btn-active');
+            const riff = [110, 110, 130.8, 146.8, 110, 164.8, 146.8, 130.8];
+            let step = 0;
+            rockInterval = setInterval(() => {
+                playTone(riff[step % riff.length], 'sawtooth', 0.22, 0.12);
+                if (step % 2 === 0) playTone(65, 'triangle', 0.15, 0.2);
+                step++;
+            }, 240);
+        }
+
+        // ==========================================
+        // 14. UPDATE LOOP (PLAYER, TRAFFIC, AQUATIC, CAMERA)
+        // ==========================================
+        function updatePlayer(dt) {
+            if (speedBuffRemaining > 0) {
+                speedBuffRemaining = Math.max(0, speedBuffRemaining - dt);
+                document.getElementById('buff-badge').classList.remove('hidden');
+                document.getElementById('buff-timer').textContent = Math.ceil(speedBuffRemaining);
+            } else {
+                document.getElementById('buff-badge').classList.add('hidden');
+            }
+
+            let forward = 0, strafe = 0;
+            if (keysPressed['KeyW'] || keysPressed['ArrowUp']) forward += 1;
+            if (keysPressed['KeyS'] || keysPressed['ArrowDown']) forward -= 1;
+            if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) strafe -= 1;
+            if (keysPressed['KeyD'] || keysPressed['ArrowRight']) strafe += 1;
+
+            const isSprinting = !!keysPressed['ShiftLeft'] || !!keysPressed['ShiftRight'];
+            const buffMult = speedBuffRemaining > 0 ? 1.4 : 1.0;
+
+            let maxSpeed = 11.5 * buffMult;
+            if (playerState.vehicle === 'walk' && isSprinting) maxSpeed = 17.5 * buffMult;
+            else if (playerState.vehicle === 'scooter') maxSpeed = 24 * buffMult;
+            else if (playerState.vehicle === 'car') maxSpeed = 30 * buffMult;
+            else if (playerState.vehicle === 'supercar') maxSpeed = 40 * buffMult;
+
+            const refYaw = cameraMode === 'first' ? playerState.yaw : camYaw;
+            const fwdVec = new THREE.Vector3(-Math.sin(refYaw), 0, -Math.cos(refYaw));
+            const rightVec = new THREE.Vector3(Math.cos(refYaw), 0, -Math.sin(refYaw));
+
+            const moveDir = new THREE.Vector3()
+                .addScaledVector(fwdVec, forward)
+                .addScaledVector(rightVec, strafe);
+
+            if (moveDir.lengthSq() > 0.001) {
+                moveDir.normalize();
+                playerState.speed = THREE.MathUtils.lerp(playerState.speed, maxSpeed, 10 * dt);
+                if (cameraMode !== 'first') {
+                    const targetYaw = Math.atan2(moveDir.x, moveDir.z);
+                    let diff = targetYaw - playerState.yaw;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    playerState.yaw += diff * Math.min(1, 12 * dt);
+                }
+                playerState.pos.addScaledVector(moveDir, playerState.speed * dt);
+                playerState.walkCycle += dt * playerState.speed * 0.85;
+            } else {
+                playerState.speed = THREE.MathUtils.lerp(playerState.speed, 0, 10 * dt);
+            }
+
+            playerState.pos.x = Math.max(-202, Math.min(202, playerState.pos.x));
+            playerState.pos.z = Math.max(-202, Math.min(202, playerState.pos.z));
+            resolveSolidCollisions(playerState.pos, playerState.vehicle === 'walk' ? 0.8 : 1.6);
+
+            playerGroup.position.copy(playerState.pos);
+            playerGroup.rotation.y = playerState.yaw;
+            if (playerState.vehicle === 'scooter') {
+                playerGroup.position.y = 0.35;
+            } else {
+                playerGroup.position.y = 0;
+                const swing = Math.sin(playerState.walkCycle) * 0.55 * Math.min(1, playerState.speed / 8);
+                playerLeftLeg.rotation.x = swing;
+                playerRightLeg.rotation.x = -swing;
+            }
+
+            vehicleGroup.position.copy(playerState.pos);
+            vehicleGroup.rotation.y = playerState.yaw;
+
+            // Check District & Interactive Zones
+            let matchedDistrict = districts[districts.length - 1];
+            for (const d of districts) {
+                if (Math.hypot(playerState.pos.x - d.x, playerState.pos.z - d.z) < d.radius) {
+                    matchedDistrict = d;
+                    break;
+                }
+            }
+            document.getElementById('district-name').textContent = matchedDistrict.name;
+            document.getElementById('district-desc').textContent = matchedDistrict.desc;
+
+            activeZone = null;
+            for (const z of interactiveZones) {
+                if (Math.hypot(playerState.pos.x - z.x, playerState.pos.z - z.z) < z.radius) {
+                    activeZone = z;
+                    break;
+                }
+            }
+            const promptEl = document.getElementById('interact-prompt');
+            if (activeZone) {
+                promptEl.classList.remove('hidden');
+                document.getElementById('interact-label').textContent = activeZone.prompt;
+            } else {
+                promptEl.classList.add('hidden');
+            }
+        }
+
+        function updateDynamicEntities(dt, elapsed) {
+            const { nsState, ewState } = updateTrafficSignalLights(elapsed);
+            const intersections = [-135, -45, 45, 135];
+
+            // 1. NPC Cars + Player Vehicle Smash Check
+            npcCars.forEach(car => {
+                if (car.smashedTimer > 0) {
+                    car.smashedTimer -= dt;
+                    car.mesh.position.addScaledVector(car.vel, dt);
+                    car.vel.y -= 22 * dt;
+                    car.mesh.rotation.x += car.angVel.x * dt;
+                    car.mesh.rotation.z += car.angVel.z * dt;
+                    if (car.mesh.position.y < 0) {
+                        car.mesh.position.y = 0;
+                        car.vel.y *= -0.35;
+                        car.vel.x *= 0.7;
+                        car.vel.z *= 0.7;
+                    }
+                    if (car.smashedTimer <= 0) {
+                        car.mesh.position.y = 0;
+                        car.mesh.rotation.set(0, car.axis === 'Z' ? (car.dir > 0 ? 0 : Math.PI) : (car.dir > 0 ? Math.PI / 2 : -Math.PI / 2), 0);
+                    }
+                    return;
+                }
+
+                // Player Vehicle Smash Collision
+                if (playerState.vehicle !== 'walk' && playerState.speed > 9) {
+                    const dPlayer = car.mesh.position.distanceTo(playerState.pos);
+                    if (dPlayer < (car.length * 0.45 + 1.8)) {
+                        const pushDir = car.mesh.position.clone().sub(playerState.pos).setY(0).normalize();
+                        const power = playerState.vehicle === 'supercar' ? 24 : 16;
+                        registerSmashHit(car, pushDir, power);
+                        return;
+                    }
+                }
+
+                // Traffic Light & Car-Following Check
+                let shouldStop = false;
+                const posAlong = car.axis === 'Z' ? car.mesh.position.z : car.mesh.position.x;
+                const lightState = car.axis === 'Z' ? nsState : ewState;
+
+                if (lightState !== 'green') {
+                    for (const ic of intersections) {
+                        const stopLine = ic - car.dir * 9.5;
+                        const distToStop = (stopLine - posAlong) * car.dir;
+                        if (distToStop > 0.5 && distToStop < 9.5) {
+                            shouldStop = true;
+                            break;
+                        }
+                    }
+                }
+
+                // Same-lane following check
+                for (const other of npcCars) {
+                    if (other === car || other.smashedTimer > 0) continue;
+                    if (other.axis === car.axis && Math.abs(other.lane - car.lane) < 1.5 && other.dir === car.dir) {
+                        const otherPos = other.axis === 'Z' ? other.mesh.position.z : other.mesh.position.x;
+                        const gap = (otherPos - posAlong) * car.dir;
+                        if (gap > 0 && gap < (car.length + other.length) * 0.65 + 4.5) {
+                            shouldStop = true;
+                            break;
+                        }
+                    }
+                }
+
+                const spd = shouldStop ? 0 : car.baseSpeed;
+                if (car.mesh.userData.brakeMat) {
+                    car.mesh.userData.brakeMat.emissiveIntensity = shouldStop ? 2.2 : 0.35;
+                }
+
+                if (car.axis === 'Z') {
+                    car.mesh.position.z += car.dir * spd * dt;
+                    if (car.mesh.position.z > 205) car.mesh.position.z = -205;
+                    if (car.mesh.position.z < -205) car.mesh.position.z = 205;
+                } else {
+                    car.mesh.position.x += car.dir * spd * dt;
+                    if (car.mesh.position.x > 205) car.mesh.position.x = -205;
+                    if (car.mesh.position.x < -205) car.mesh.position.x = 205;
+                }
+            });
+
+            // 2. NPC Pedestrians + Sprint/Vehicle Smash Check
+            npcPedestrians.forEach(ped => {
+                if (ped.smashedTimer > 0) {
+                    ped.smashedTimer -= dt;
+                    ped.mesh.position.addScaledVector(ped.vel, dt);
+                    ped.vel.y -= 22 * dt;
+                    ped.mesh.rotation.x += ped.angVel.x * dt;
+                    ped.mesh.rotation.z += ped.angVel.z * dt;
+                    if (ped.mesh.position.y < 0) {
+                        ped.mesh.position.y = 0;
+                        ped.vel.y *= -0.3;
+                    }
+                    if (ped.smashedTimer <= 0) {
+                        ped.mesh.position.set(ped.homeX, 0, ped.mesh.position.z);
+                        ped.mesh.rotation.set(0, ped.dirZ > 0 ? 0 : Math.PI, 0);
+                    }
+                    return;
+                }
+
+                const canSmashPed = playerState.speed > 13.5;
+                if (canSmashPed && ped.mesh.position.distanceTo(playerState.pos) < 1.85) {
+                    const pushDir = ped.mesh.position.clone().sub(playerState.pos).setY(0).normalize();
+                    registerSmashHit(ped, pushDir, 18);
+                    return;
+                }
+
+                ped.mesh.position.z += ped.dirZ * ped.speed * dt;
+                if (ped.mesh.position.z > 180) ped.dirZ = -1;
+                if (ped.mesh.position.z < -180) ped.dirZ = 1;
+                ped.mesh.rotation.y = ped.dirZ > 0 ? 0 : Math.PI;
+            });
+
+            // 3. Aquatic Creatures (Fish tail wag, Turtle flipper stroke, Crab claw wave)
+            aquaticCreatures.forEach(ac => {
+                ac.angle += ac.speed * dt * 0.45;
+                if (ac.kind === 'crab') {
+                    ac.mesh.position.x = ac.centerX + Math.cos(ac.angle) * ac.radius;
+                    ac.bigClaw.rotation.z = Math.sin(elapsed * 5 + ac.phase) * 0.45;
+                } else {
+                    const nx = ac.centerX + Math.cos(ac.angle) * ac.radius;
+                    const nz = ac.centerZ + Math.sin(ac.angle) * ac.radius;
+                    const dx = nx - ac.mesh.position.x;
+                    const dz = nz - ac.mesh.position.z;
+                    ac.mesh.position.x = nx;
+                    ac.mesh.position.z = nz;
+                    ac.mesh.rotation.y = Math.atan2(dx, dz);
+
+                    if (ac.kind === 'fish' && ac.tailPivot) {
+                        ac.tailPivot.rotation.y = Math.sin(elapsed * 10 + ac.phase) * 0.48;
+                    } else if (ac.kind === 'turtle' && ac.flippers) {
+                        const stroke = Math.sin(elapsed * 4.2 + ac.phase) * 0.45;
+                        ac.flippers[0].rotation.y = stroke;
+                        ac.flippers[1].rotation.y = -stroke;
+                    }
+                }
+            });
+
+            // 4. Smash Sparks, Windmills & Rock Stage Animation
+            for (let i = smashParticles.length - 1; i >= 0; i--) {
+                const p = smashParticles[i];
+                p.life -= dt;
+                p.mesh.position.addScaledVector(p.vel, dt);
+                p.vel.y -= 20 * dt;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    smashParticles.splice(i, 1);
+                }
+            }
+
+            scene.traverse(obj => {
+                if (obj.userData && obj.userData.isWindmill) obj.rotation.z += 1.4 * dt;
+            });
+
+            const pulse = 1 + Math.sin(elapsed * 12) * 0.14;
+            rockWoofers.forEach(w => w.scale.set(pulse, pulse, 1));
+            rockLasers.forEach((l, i) => {
+                l.rotation.z = Math.sin(elapsed * 2.2 + i) * 0.45;
+            });
+        }
+
+        function updateCamera(dt) {
+            if (cameraMode === 'first') {
+                const eyeHeight = playerState.vehicle === 'walk' ? 2.15 : 1.55;
+                camera.position.set(playerState.pos.x, eyeHeight, playerState.pos.z);
+                const lookTarget = new THREE.Vector3(
+                    playerState.pos.x - Math.sin(playerState.yaw) * 12,
+                    eyeHeight + Math.sin(camPitch) * 6,
+                    playerState.pos.z - Math.cos(playerState.yaw) * 12
+                );
+                camera.lookAt(lookTarget);
+            } else {
+                const dist = cameraMode === 'top' ? Math.max(46, camZoom) : camZoom;
+                const pitch = cameraMode === 'top' ? 1.28 : camPitch;
+                const offsetX = Math.sin(camYaw) * Math.cos(pitch) * dist;
+                const offsetY = Math.sin(pitch) * dist;
+                const offsetZ = Math.cos(camYaw) * Math.cos(pitch) * dist;
+
+                const desired = new THREE.Vector3(
+                    playerState.pos.x + offsetX,
+                    Math.max(2.5, playerState.pos.y + offsetY),
+                    playerState.pos.z + offsetZ
+                );
+                camera.position.lerp(desired, Math.min(1, 12 * dt));
+                camera.lookAt(playerState.pos.x, 1.5, playerState.pos.z);
+            }
+
+            if (cameraShake > 0) {
+                camera.position.x += (Math.random() - 0.5) * cameraShake;
+                camera.position.y += (Math.random() - 0.5) * cameraShake;
+                cameraShake = Math.max(0, cameraShake - 2.2 * dt);
+            }
+        }
+
+        function renderMinimap() {
+            const canvas = document.getElementById('minimap');
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width, h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+
+            const toMap = v => ((v + 210) / 420) * w;
+
+            // Grass & Greenway
+            ctx.fillStyle = '#2d3f22';
+            ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(toMap(-12), 0, (24 / 420) * w, h);
+
+            // Roads
+            ctx.fillStyle = '#1e293b';
+            [-135, -45, 45, 135].forEach(c => {
+                ctx.fillRect(toMap(c - 6), 0, (12 / 420) * w, h);
+                ctx.fillRect(0, toMap(c - 6), w, (12 / 420) * h);
+            });
+
+            // Gaomei Sea & Taichung Park Lake
+            ctx.fillStyle = '#0284c7';
+            ctx.fillRect(toMap(-184), toMap(-184), (38 / 420) * w, (38 / 420) * h);
+            ctx.beginPath();
+            ctx.arc(toMap(90), toMap(90), (20 / 420) * w, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Convenience Stores Pins
+            cvsLocations.forEach(s => {
+                ctx.fillStyle = s.brand === '7-ELEVEN' ? '#f97316' : (s.brand === 'FamilyMart' ? '#38bdf8' : '#ef4444');
+                ctx.fillRect(toMap(s.x) - 1.5, toMap(s.z) - 1.5, 3, 3);
+            });
+
+            // Player Dot
+            ctx.fillStyle = '#facc15';
+            ctx.beginPath();
+            ctx.arc(toMap(playerState.pos.x), toMap(playerState.pos.z), 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+        }
+
+        // ==========================================
+        // 15. INTERACTIVE MODAL (FOOD, CVS, 4 MINI-GAMES, JOB HUB)
+        // ==========================================
+        function triggerInteraction() {
+            if (!activeZone) return;
+            if (activeZone.brandName) currentCvsBrand = activeZone.brandName;
+            document.getElementById('activity-modal').classList.remove('hidden');
+            openActivityTab(activeZone.type);
+        }
+
+        function closeActivityModal() {
+            document.getElementById('activity-modal').classList.add('hidden');
+            document.getElementById('modal-feedback').textContent = '';
+        }
+
+        function updateWallet(delta, msg = '') {
+            walletBalance += delta;
+            document.getElementById('wallet-balance').textContent = walletBalance;
+            if (msg) document.getElementById('modal-feedback').textContent = msg;
+        }
+
+        function buyItem(name, price, buffSec) {
+            if (walletBalance < price) {
+                document.getElementById('modal-feedback').textContent = '⚠️ 餘額不足！快去「💼 打工賺錢」接單賺零用錢吧！';
+                return;
+            }
+            speedBuffRemaining += buffSec;
+            playTone(587, 'triangle', 0.16, 0.16);
+            updateWallet(-price, `✅ 已購買「${name}」（-NT$ ${price}），移動速度大幅提升 +${buffSec} 秒！`);
+        }
+
+        function openActivityTab(type) {
+            ['food', 'cvs', 'goldfish', 'bingo', 'balloon', 'basketball', 'job'].forEach(t => {
+                const btn = document.getElementById(`tab-${t}`);
+                if (btn) btn.className = t === type
+                    ? 'px-2.5 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-black transition'
+                    : 'px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 transition';
+            });
+
+            const icon = document.getElementById('modal-icon');
+            const title = document.getElementById('modal-title');
+            const sub = document.getElementById('modal-subtitle');
+            const body = document.getElementById('modal-body');
+            document.getElementById('modal-feedback').textContent = '';
+
+            if (type === 'cvs') {
+                icon.textContent = '🏪';
+                title.textContent = currentCvsBrand;
+                sub.textContent = '台灣街角 24 小時便利商店！隨時補給超商美食獲得加速！';
+                body.innerHTML = `
+                    <div class="grid grid-cols-2 gap-2.5 text-xs">
+                        <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                            <div class="font-bold text-sm">🥚 茶葉蛋</div>
+                            <p class="text-slate-300 mt-1">入味飄香超商經典（+25秒加速）</p>
+                            <button onclick="buyItem('超商茶葉蛋', 18, 25)" class="mt-2 w-full py-1.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-white font-bold">購買 NT$ 18</button>
+                        </div>
+                        <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                            <div class="font-bold text-sm">🍙 鮪魚御飯糰</div>
+                            <p class="text-slate-300 mt-1">海苔酥脆元氣滿滿（+35秒加速）</p>
+                            <button onclick="buyItem('鮪魚御飯糰', 35, 35)" class="mt-2 w-full py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white font-bold">購買 NT$ 35</button>
+                        </div>
+                        <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                            <div class="font-bold text-sm">🍦 濃郁霜淇淋</div>
+                            <p class="text-slate-300 mt-1">北海道牛乳雙口味（+40秒加速）</p>
+                            <button onclick="buyItem('超商霜淇淋', 49, 40)" class="mt-2 w-full py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white font-bold">購買 NT$ 49</button>
+                        </div>
+                        <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                            <div class="font-bold text-sm">☕ 冰拿鐵咖啡</div>
+                            <p class="text-slate-300 mt-1">逛街衝刺提神必備（+50秒加速）</p>
+                            <button onclick="buyItem('超商冰拿鐵', 55, 50)" class="mt-2 w-full py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold">購買 NT$ 55</button>
+                        </div>
+                    </div>`;
+            } else if (type === 'food') {
+                icon.textContent = '🧋';
+                title.textContent = '台中街邊小吃與文創市集';
+                sub.textContent = '品嚐台中經典珍珠奶茶、大腸包小腸、太陽餅與香雞排！';
+                body.innerHTML = `
+                    <div class="grid grid-cols-2 gap-2.5 text-xs">
+                        <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                            <div class="font-bold text-sm">🧋 台中珍珠奶茶</div>
+                            <p class="text-slate-300 mt-1">黑糖波霸Q彈濃醇（+45秒加速）</p>
+                            <button onclick="buyItem('台中珍珠奶茶', 60, 45)" class="mt-2 w-full py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold">購買 NT$ 60</button>
+                        </div>
+                        <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                            <div class="font-bold text-sm">🌭 逢甲大腸包小腸</div>
+                            <p class="text-slate-300 mt-1">炭烤糯米腸夾香腸（+50秒加速）</p>
+                            <button onclick="buyItem('逢甲大腸包小腸', 75, 50)" class="mt-2 w-full py-1.5 rounded-xl bg-rose-500 text-white font-bold">購買 NT$ 75</button>
+                        </div>
+                        <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                            <div class="font-bold text-sm">🥮 台中名產太陽餅</div>
+                            <p class="text-slate-300 mt-1">千層酥皮麥芽甜香（+35秒加速）</p>
+                            <button onclick="buyItem('台中太陽餅', 45, 35)" class="mt-2 w-full py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold">購買 NT$ 45</button>
+                        </div>
+                        <div class="p-3 rounded-2xl bg-white/5 border border-white/10">
+                            <div class="font-bold text-sm">🍗 惡魔厚切雞排</div>
+                            <p class="text-slate-300 mt-1">多汁酥脆宵夜首選（+60秒加速）</p>
+                            <button onclick="buyItem('現炸厚切雞排', 85, 60)" class="mt-2 w-full py-1.5 rounded-xl bg-rose-500 text-white font-bold">購買 NT$ 85</button>
+                        </div>
+                    </div>`;
+            } else if (type === 'goldfish') {
+                icon.textContent = '🐠';
+                title.textContent = '夜市撈金魚挑戰';
+                sub.textContent = '點擊游動的金魚！每次撈網有 25% 機率破網，每撈到 1 隻 +NT$ 45！';
+                let caught = 0;
+                body.innerHTML = `
+                    <div class="p-4 rounded-2xl bg-sky-950/60 border border-sky-400/30 text-center">
+                        <div class="text-xs text-sky-200 mb-3">已撈到：<span id="gf-score" class="font-black text-amber-300">0</span> 隻金魚</div>
+                        <div id="gf-pool" class="grid grid-cols-3 gap-2"></div>
+                        <button onclick="openActivityTab('goldfish')" class="mt-3 px-4 py-1.5 rounded-xl bg-sky-500 text-slate-950 font-black text-xs">換一張新紙網</button>
+                    </div>`;
+                const pool = document.getElementById('gf-pool');
+                for (let i = 0; i < 6; i++) {
+                    const b = document.createElement('button');
+                    b.className = 'py-3 rounded-2xl bg-sky-500/20 hover:bg-sky-500/40 text-2xl transition';
+                    b.textContent = i % 2 === 0 ? '🐠' : '🐟';
+                    b.onclick = () => {
+                        if (b.disabled) return;
+                        if (Math.random() < 0.25) {
+                            b.textContent = '💦';
+                            b.disabled = true;
+                            document.getElementById('modal-feedback').textContent = '💦 哎呀！紙網破掉了，點「換一張新紙網」再試一次！';
+                        } else {
+                            caught++;
+                            b.textContent = '✨';
+                            b.disabled = true;
+                            document.getElementById('gf-score').textContent = caught;
+                            updateWallet(45, '🎉 成功撈起金魚！獲得獎金 +NT$ 45！');
+                        }
+                    };
+                    pool.appendChild(b);
+                }
+            } else if (type === 'bingo') {
+                icon.textContent = '🎲';
+                title.textContent = '夜市九宮格賓果連線';
+                sub.textContent = '翻開 5 張牌，只要連成一條線（橫、直、斜）就贏得 NT$ 150！';
+                const board = Array.from({ length: 9 }, (_, i) => i < 5 ? '🧋' : '🍀').sort(() => Math.random() - 0.5);
+                const revealed = Array(9).fill(false);
+                let picks = 0;
+                body.innerHTML = `<div id="bingo-grid" class="grid grid-cols-3 gap-2 max-w-xs mx-auto"></div>`;
+                const grid = document.getElementById('bingo-grid');
+                board.forEach((sym, idx) => {
+                    const cell = document.createElement('button');
+                    cell.className = 'h-16 rounded-2xl bg-white/10 hover:bg-white/20 text-xl font-black transition';
+                    cell.textContent = '❓';
+                    cell.onclick = () => {
+                        if (revealed[idx] || picks >= 5) return;
+                        revealed[idx] = true;
+                        picks++;
+                        cell.textContent = sym;
+                        cell.className = sym === '🧋' ? 'h-16 rounded-2xl bg-amber-400 text-slate-950 text-2xl font-black' : 'h-16 rounded-2xl bg-slate-800 text-xl';
+                        const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+                        const won = lines.some(l => l.every(i => revealed[i] && board[i] === '🧋'));
+                        if (won) {
+                            picks = 99;
+                            updateWallet(150, '🎊 賓果連線成功！恭喜獲得獎金 +NT$ 150！');
+                        } else if (picks === 5) {
+                            document.getElementById('modal-feedback').textContent = '差一點就連線了！再挑戰一局吧！';
+                        }
+                    };
+                    grid.appendChild(cell);
+                });
+            } else if (type === 'balloon') {
+                icon.textContent = '🎯';
+                title.textContent = '夜市射氣球神射手';
+                sub.textContent = '射破氣球賺取獎金！金色氣球加倍獎勵！';
+                body.innerHTML = `<div id="balloon-grid" class="grid grid-cols-4 gap-2"></div>`;
+                const bg = document.getElementById('balloon-grid');
+                for (let i = 0; i < 8; i++) {
+                    const isGold = i === 2 || i === 6;
+                    const b = document.createElement('button');
+                    b.className = 'py-3 rounded-2xl bg-rose-500/20 hover:bg-rose-500/40 text-2xl transition';
+                    b.textContent = isGold ? '🟡' : '🎈';
+                    b.onclick = () => {
+                        if (b.disabled) return;
+                        b.disabled = true;
+                        b.textContent = '💥';
+                        const prize = isGold ? 80 : 35;
+                        updateWallet(prize, `🎯 命中氣球！獲得獎金 +NT$ ${prize}！`);
+                    };
+                    bg.appendChild(b);
+                }
+            } else if (type === 'basketball') {
+                icon.textContent = '🏀';
+                title.textContent = '夜市瘋狂投籃機';
+                sub.textContent = '抓準時機投籃得分，每進一球 +NT$ 50！';
+                body.innerHTML = `
+                    <div class="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30 text-center">
+                        <div class="text-4xl mb-3">🏀 ➔ 🥅</div>
+                        <button onclick="shootHoop()" class="px-6 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm transition">立即出手投籃！</button>
+                    </div>`;
+            } else if (type === 'job') {
+                icon.textContent = '💼';
+                title.textContent = '台中打工賺錢中心';
+                sub.textContent = '快速完成兼職任務，馬上領取現金薪水！';
+                body.innerHTML = `
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        <div class="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/30">
+                            <div class="font-black text-sm">🧋 手搖飲搖茶店員</div>
+                            <p class="text-slate-300 mt-1">幫逢甲觀光客搖出黃金比例珍奶！</p>
+                            <button onclick="updateWallet(120, '💵 完成手搖飲訂單！薪水入帳 +NT$ 120！')" class="mt-3 w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black">搖一杯 (+NT$ 120)</button>
+                        </div>
+                        <div class="p-3.5 rounded-2xl bg-sky-500/15 border border-sky-400/30">
+                            <div class="font-black text-sm">🛵 台中美食外送員</div>
+                            <p class="text-slate-300 mt-1">將熱騰騰的雞排外送到歌劇院廣場！</p>
+                            <button onclick="updateWallet(200, '🛵 外送任務達成！外送費入帳 +NT$ 200！')" class="mt-3 w-full py-2 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-black">接一單 (+NT$ 200)</button>
+                        </div>
+                    </div>`;
+            }
+        }
+
+        function shootHoop() {
+            if (Math.random() < 0.72) {
+                playTone(660, 'triangle', 0.15, 0.16);
+                updateWallet(50, '🔥 空心入網！獲得投籃機獎金 +NT$ 50！');
+            } else {
+                playTone(180, 'sawtooth', 0.14, 0.12);
+                document.getElementById('modal-feedback').textContent = '🏀 彈框而出！再投一球試試看！';
+            }
+        }
+
+        // ==========================================
+        // 16. MAIN ANIMATION LOOP
+        // ==========================================
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const elapsed = clock.getElapsedTime();
+
+            updatePlayer(dt);
+            updateDynamicEntities(dt, elapsed);
+            updateCamera(dt);
+            renderMinimap();
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
